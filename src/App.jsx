@@ -261,6 +261,32 @@ const EXAMS = {
     // `isComposite` branches.
     timerMode: "composite",
   },
+  // XAT (Xavier Aptitude Test) Part 1 — official pattern: VALR 26 + DM 21 +
+  // QA&DI 28 = 75 questions, 170 minutes, ONE shared timer with free movement
+  // between sections (so it reuses SNAP's "composite" runner). Every question
+  // has FIVE options. +1 per correct, -0.25 per wrong, and -0.10 for each
+  // unattempted question beyond the first `unattemptedFreeCount` (official
+  // XAT 2026 rule is 8; some sources report 12 for XAT 2027 — change the
+  // number here if the rule changes). The separate 10-minute General
+  // Knowledge Part 2 is not modelled; it is not part of the XAT percentile.
+  xat: {
+    key: "xat",
+    label: "XAT",
+    tagline: "XAT — Verbal Ability & Logical Reasoning, Decision Making, and Quantitative Ability & Data Interpretation.",
+    sections: [
+      { key: "xat_valr", label: "Verbal Ability & Logical Reasoning", short: "VALR", questionCount: 26 },
+      { key: "xat_dm", label: "Decision Making", short: "DM", questionCount: 21 },
+      { key: "xat_qadi", label: "Quantitative Ability & Data Interpretation", short: "QA&DI", questionCount: 28 },
+    ],
+    hasNegativeMarking: true,
+    defaultNegativeMarking: 0.25,
+    fullDuration: 170,
+    fullTotalMarks: 75,
+    timerMode: "composite",
+    optionCount: 5,
+    unattemptedFreeCount: 8,
+    unattemptedPenalty: 0.1,
+  },
   // UPPCS's two Prelims papers are genuinely separate exams in real life —
   // different sittings, different candidates sometimes only taking one,
   // different purpose (Paper I counts toward merit, Paper II/CSAT is
@@ -346,6 +372,13 @@ const EXAM_THEME = {
     ring: "hover:border-emerald-300",
     badgeBg: "bg-emerald-50 text-emerald-700",
     iconBg: "bg-emerald-100 text-emerald-700",
+  },
+  xat: {
+    icon: Target,
+    gradient: "from-indigo-600 to-blue-800",
+    ring: "hover:border-indigo-300",
+    badgeBg: "bg-indigo-50 text-indigo-700",
+    iconBg: "bg-indigo-100 text-indigo-700",
   },
   // Same rose/orange family for both UPPCS papers — the shared color (plus
   // the shared "UPPCS" label prefix) is what visually signals they're the
@@ -493,7 +526,7 @@ const DIFFICULTY_COLORS = {
   "Extremely Hard": "bg-red-100 text-red-700",
   "Crazy Hard": "bg-purple-100 text-purple-700",
 };
-const LETTERS = ["A", "B", "C", "D"];
+const LETTERS = ["A", "B", "C", "D", "E"];
 const YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@the100percentiler";
 
 // ============================================================================
@@ -602,6 +635,9 @@ function normalizeSectionLabel(input, candidateSections = ALL_SECTIONS) {
     if (sec.key === "quant" && (s.includes("quant") || s.includes("math"))) return true;
     if (sec.key === "verbal" && (s.includes("verbal") || s.includes("reading") || s.includes("critical"))) return true;
     if (sec.key === "data_insights" && (s.includes("data") || s.includes("insight"))) return true;
+    if (sec.key === "xat_valr" && (s === "valr" || s.includes("verbal") || s.includes("logical"))) return true;
+    if (sec.key === "xat_dm" && (s === "dm" || s.includes("decision"))) return true;
+    if (sec.key === "xat_qadi" && (s === "qadi" || s === "qa&di" || s === "di" || s.includes("quant") || s.includes("data interpretation"))) return true;
     return false;
   });
   return found ? found.key : null;
@@ -617,7 +653,7 @@ function normalizeSectionLabel(input, candidateSections = ALL_SECTIONS) {
 // ============================================================================
 // VALIDATION — all-or-nothing: any invalid row blocks the entire import
 // ============================================================================
-function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSections, currentCount, maxAllowed, examSections = ALL_SECTIONS) {
+function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSections, currentCount, maxAllowed, examSections = ALL_SECTIONS, optionCount = 4) {
   let parsed;
   try {
     parsed = JSON.parse(rawText);
@@ -671,10 +707,12 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
     // id should never live in two sections of the same mock at once.
     if (idsInOtherSections.has(q.id)) return fail(`id "${q.id}" already exists in another section of this mock — wrong upload box?`);
     if (!q.text || typeof q.text !== "string" || !q.text.trim()) return fail("Missing question text.");
-    if (!Array.isArray(q.options) || q.options.length !== 4)
-      return fail(`Expected exactly 4 options, got ${Array.isArray(q.options) ? q.options.length : "none"}.`);
+    if (!Array.isArray(q.options) || q.options.length !== optionCount)
+      return fail(`Expected exactly ${optionCount} options, got ${Array.isArray(q.options) ? q.options.length : "none"}.`);
     if (q.options.some((o) => typeof o !== "string" || !o.trim())) return fail("One or more options are empty.");
-    if (![0, 1, 2, 3].includes(q.answer)) return fail(`Invalid answer index "${q.answer}" — must be 0, 1, 2, or 3.`);
+    if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer >= optionCount)
+      return fail(`Invalid answer index "${q.answer}" — must be a whole number from 0 to ${optionCount - 1}.`);
+    if (q.passage !== undefined && q.passage !== null && typeof q.passage !== "string") return fail("'passage' must be text.");
     if (!q.explanation || typeof q.explanation !== "string" || !q.explanation.trim()) return fail("Missing explanation.");
     if (q.section) {
       const normalized = normalizeSectionLabel(q.section, examSections);
@@ -686,6 +724,7 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
     seenInBatch.add(q.id);
     cleaned.push({
       id: q.id,
+      ...(q.passage && q.passage.trim() ? { passage: q.passage.trim() } : {}),
       text: q.text.trim(),
       options: q.options.map((o) => o.trim()),
       answer: q.answer,
@@ -765,6 +804,15 @@ function validatePracticeImportJSON(rawText, topic) {
 // ============================================================================
 // SMALL UI ATOMS
 // ============================================================================
+// Shared passage / caselet / data set shown above a question (XAT sets).
+function PassageBox({ passage }) {
+  if (!passage) return null;
+  return (
+    <div className="mb-4 max-h-72 overflow-auto whitespace-pre-line rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">
+      <MathText text={passage} />
+    </div>
+  );
+}
 function StatusBadge({ status }) {
   return status === "published" ? (
     <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
@@ -1829,12 +1877,21 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
 // ============================================================================
 // SECTION MANAGER — JSON import + question table + inline editor
 // ============================================================================
-function QuestionForm({ initial, onSave, onCancel }) {
+function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage = false }) {
   const [q, setQ] = useState(
-    initial || { id: generateId("q"), text: "", options: ["", "", "", ""], answer: 0, explanation: "", difficulty: "Moderate", topic: "" }
+    initial || { id: generateId("q"), text: "", options: Array(optionCount).fill(""), answer: 0, explanation: "", difficulty: "Moderate", topic: "" }
   );
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2.5">
+      {allowPassage && (
+        <textarea
+          value={q.passage || ""}
+          onChange={(e) => setQ({ ...q, passage: e.target.value })}
+          placeholder="Passage / caselet / data set (optional — paste the same text on every question of the set)"
+          rows={3}
+          className="w-full text-sm border border-slate-200 rounded-md px-3 py-2"
+        />
+      )}
       <textarea
         value={q.text}
         onChange={(e) => setQ({ ...q, text: e.target.value })}
@@ -1894,7 +1951,8 @@ function QuestionForm({ initial, onSave, onCancel }) {
         <button
           onClick={() => {
             if (!q.text.trim() || q.options.some((o) => !o.trim()) || !q.explanation.trim()) return;
-            onSave({ ...q, topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
+            const { passage, ...rest } = q;
+            onSave({ ...rest, ...(passage && passage.trim() ? { passage: passage.trim() } : {}), topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
           }}
           className="text-xs px-3 py-1.5 rounded-md bg-blue-900 text-white"
         >
@@ -1949,7 +2007,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
     // an update-in-place, not a duplicate — see validateImportJSON.
     const idsInThisSection = importMode === "replace" ? new Set() : new Set(list.map((q) => q.id));
     return validateImportJSON(
-      jsonText, sectionKey, idsInThisSection, existingIdsExcludingThisSection(), baseCount, requiredCount, getExam(mock).sections
+      jsonText, sectionKey, idsInThisSection, existingIdsExcludingThisSection(), baseCount, requiredCount, getExam(mock).sections, getExam(mock).optionCount || 4
     );
   }
 
@@ -2160,6 +2218,8 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
       {addingNew && (
         <div className="mb-3">
           <QuestionForm
+            optionCount={getExam(mock).optionCount || 4}
+            allowPassage={getExamKey(mock) === "xat"}
             onSave={(q) => {
               if (atCap) {
                 setAddingNew(false);
@@ -2235,7 +2295,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
                   {editingId === q.id && (
                     <tr>
                       <td colSpan={6} className="px-3 pb-3">
-                        <QuestionForm initial={q} onSave={saveEditedQuestion} onCancel={() => setEditingId(null)} />
+                        <QuestionForm initial={q} optionCount={getExam(mock).optionCount || 4} allowPassage={getExamKey(mock) === "xat"} onSave={saveEditedQuestion} onCancel={() => setEditingId(null)} />
                       </td>
                     </tr>
                   )}
@@ -2333,6 +2393,7 @@ function PreviewView({ mock, questions }) {
           <div className="text-xs text-slate-400 mb-2">
             {section.label} · Question {qIdx + 1} of {list.length}
           </div>
+          <PassageBox passage={q.passage} />
           <p className="text-slate-800 mb-4"><MathText text={q.text} /></p>
           <div className="space-y-2">
             {q.options.map((opt, i) => (
@@ -2827,6 +2888,17 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
       };
     });
 
+    // XAT-style penalty: each unattempted question beyond the exam's free
+    // allowance costs a fixed amount. Only applies to exams that set it.
+    const examCfg = getExam(mock);
+    let unattemptedPenalty = 0;
+    if (examCfg.unattemptedPenalty) {
+      const extra = Math.max(0, skipped - (examCfg.unattemptedFreeCount || 0));
+      unattemptedPenalty = Math.round(extra * examCfg.unattemptedPenalty * 100) / 100;
+      score -= unattemptedPenalty;
+    }
+    score = Math.round(score * 100) / 100;
+
     // Topic-wise performance — groups by each question's tagged topic, or
     // falls back to its section label when no topic was set on it (so this
     // is always useful even for mocks made before topics existed). Accuracy
@@ -2851,7 +2923,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
     const weakTopics = topicRows.filter((t) => t.accuracy < 0.4).map((t) => t.topic);
     const strongTopics = topicRows.filter((t) => t.accuracy >= 0.7).map((t) => t.topic);
 
-    return { correct, incorrect, skipped, sectionBreakdown, score, topicRows, weakTopics, strongTopics };
+    return { correct, incorrect, skipped, sectionBreakdown, score, topicRows, weakTopics, strongTopics, unattemptedPenalty };
   }
 
   // Save this attempt to anonymous per-device history once the test is
@@ -2938,7 +3010,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
   }
 
   if (finished) {
-    const { correct, incorrect, skipped, sectionBreakdown, score, topicRows, weakTopics, strongTopics } = computeResults();
+    const { correct, incorrect, skipped, sectionBreakdown, score, topicRows, weakTopics, strongTopics, unattemptedPenalty } = computeResults();
 
     // Time analysis — colors each question relative to a "fair" pace (the
     // section's time budget split evenly across its questions), not a fixed
@@ -2993,6 +3065,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
               two separate sections repeating the same list). */}
           <ResultsHero
             mock={mock}
+            unattemptedPenalty={unattemptedPenalty}
             score={score}
             correct={correct}
             incorrect={incorrect}
@@ -3424,6 +3497,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
                 </button>
               </div>
 
+              <PassageBox passage={q.passage} />
               <p className="text-lg leading-relaxed text-slate-900 mb-4 font-medium"><MathText text={q.text} /></p>
 
               <div className="space-y-2">
@@ -5112,7 +5186,7 @@ function ScoreCounter({ value }) {
   return <>{display}</>;
 }
 
-function ResultsHero({ mock, score, correct, incorrect, skipped, percentile, isPersonalBest, sectionBreakdown, sections, onExit, onJumpReview }) {
+function ResultsHero({ mock, unattemptedPenalty = 0, score, correct, incorrect, skipped, percentile, isPersonalBest, sectionBreakdown, sections, onExit, onJumpReview }) {
   const [tab, setTab] = useState("overall");
   const sectionIdx = sections.findIndex((s) => s.key === tab);
   const isSectionTab = sectionIdx >= 0;
@@ -5180,6 +5254,9 @@ function ResultsHero({ mock, score, correct, incorrect, skipped, percentile, isP
                   <div className="text-4xl sm:text-5xl font-bold cursor-default hover:scale-105 transition-transform duration-200 inline-block tabular-nums">
                     <ScoreCounter value={score} /> <span className="text-lg font-normal text-blue-300">/ {mock.totalMarks}</span>
                   </div>
+                  {!isSectionTab && unattemptedPenalty > 0 && (
+                    <div className="text-xs text-blue-200 mt-1">Includes −{unattemptedPenalty} for unattempted questions</div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 mt-2">
                     {percentile !== null && (
                       <div className="inline-block bg-white/15 text-white text-xs font-medium px-3 py-1 rounded-full">

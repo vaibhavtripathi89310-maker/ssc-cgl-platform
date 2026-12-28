@@ -1,0 +1,19 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../dist"
+		},
+		{
+			"path": "../public"
+		},
+		{
+			"path": "../api"
+		},
+		{
+			"path": "../node_modules"
+		}
+	]
+}

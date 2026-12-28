@@ -17,7 +17,20 @@ import { supabase } from "./supabaseClient";
 const SECTION_KEYS = [
   "gi_reasoning", "general_awareness", "quant_aptitude", "english_comprehension",
   "quant", "verbal", "data_insights",
+  "xat_valr", "xat_dm", "xat_qadi",
 ];
+
+// XAT questions can carry a shared passage / caselet / data set. The questions
+// table has no dedicated column for it, so (to avoid a database change) it is
+// stored inside `text` as  <passage> + PASSAGE_SEP + <question>  and split
+// apart again when loading. Questions without a passage are stored unchanged.
+const PASSAGE_SEP = "\n\n[[QUESTION]]\n\n";
+const packText = (q) => (q.passage ? q.passage + PASSAGE_SEP + q.text : q.text);
+function unpackText(text) {
+  const i = typeof text === "string" ? text.indexOf(PASSAGE_SEP) : -1;
+  if (i < 0) return { text };
+  return { passage: text.slice(0, i), text: text.slice(i + PASSAGE_SEP.length) };
+}
 const emptySectionMap = () => Object.fromEntries(SECTION_KEYS.map((k) => [k, []]));
 
 function mockToRow(m) {
@@ -100,7 +113,7 @@ export async function loadMockQuestions(mockId) {
     if (!map[r.section_key]) map[r.section_key] = [];
     map[r.section_key].push({
       id: r.id,
-      text: r.text,
+      ...unpackText(r.text),
       options: r.options,
       answer: r.answer,
       explanation: r.explanation,
@@ -129,7 +142,7 @@ export async function saveMockQuestions(mockId, data) {
         mock_id: mockId,
         section_key: sectionKey,
         position: i,
-        text: q.text,
+        text: packText(q),
         options: q.options,
         answer: q.answer,
         explanation: q.explanation,
@@ -290,7 +303,7 @@ export async function loadQuestionsByTopics(topics, limit = 20) {
   if (error) throw error;
   return (data || []).map((r) => ({
     id: r.id,
-    text: r.text,
+    ...unpackText(r.text),
     options: r.options,
     answer: r.answer,
     explanation: r.explanation,
