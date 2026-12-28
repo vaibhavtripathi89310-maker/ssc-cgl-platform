@@ -1465,10 +1465,80 @@ function GmatSnapToggle() {
   );
 }
 
-function DashboardView({ mocksIndex, questionCounts, onGoList, onCreateNew }) {
+// One card per exam: how many mocks it has, plus a clear "create" button.
+// Creating from here means the new mock starts with that exam's own sections,
+// duration and marking already set. Used on the dashboard and in the sidebar's
+// "Create New Mock" popup (which passes no onOpenExam).
+function ExamCreateGrid({ mocksIndex, onCreate, onOpenExam }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+      {EXAM_LIST.map((exam) => {
+        const theme = EXAM_THEME[exam.key];
+        const mocks = mocksIndex.filter((m) => getExamKey(m) === exam.key);
+        const published = mocks.filter((m) => m.status === "published").length;
+        const questionCount = exam.sections.reduce((sum, s) => sum + s.questionCount, 0);
+        return (
+          <div key={exam.key} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col">
+            <div className="flex items-center gap-3 mb-4">
+              <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${theme.iconBg}`}>
+                <theme.icon size={20} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-800">{exam.label}</div>
+                <div className="text-xs text-slate-500">
+                  {questionCount} questions · {exam.fullDuration} min · {exam.fullTotalMarks} marks
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => onCreate(exam.key)}
+              className="mt-auto w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium py-2.5 rounded-lg transition-colors"
+            >
+              <Plus size={15} /> Create {exam.label} mock
+            </button>
+            {onOpenExam && (
+              <button
+                onClick={() => onOpenExam(exam.key)}
+                className="mt-2 w-full text-xs text-slate-600 hover:text-blue-700 py-1.5"
+              >
+                {mocks.length === 0
+                  ? "No mocks yet"
+                  : `View ${mocks.length} mock${mocks.length === 1 ? "" : "s"} (${published} published) →`}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CreateMockModal({ mocksIndex, onCreate, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create a mock test"
+        className="bg-slate-50 rounded-xl shadow-xl w-full max-w-6xl max-h-[90vh] overflow-auto p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-semibold text-slate-800">Create a mock test — choose the exam</h2>
+          <button onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-700">
+            <X size={18} />
+          </button>
+        </div>
+        <ExamCreateGrid mocksIndex={mocksIndex} onCreate={onCreate} />
+      </div>
+    </div>
+  );
+}
+
+function DashboardView({ mocksIndex, questionCounts, onOpenExam, onCreateNew, onEdit }) {
   const published = mocksIndex.filter((m) => m.status === "published").length;
   const draft = mocksIndex.length - published;
-  const totalQuestions = Object.values(questionCounts).reduce((sum, n) => sum + n, 0);
+  const totalQuestions = mocksIndex.reduce((sum, m) => sum + (questionCounts[`${m.id}:total`] || 0), 0);
 
   const cards = [
     { label: "Mock Tests", value: mocksIndex.length },
@@ -1479,7 +1549,12 @@ function DashboardView({ mocksIndex, questionCounts, onGoList, onCreateNew }) {
 
   return (
     <div>
-      <GmatSnapToggle />
+      <section className="mb-8">
+        <h2 className="text-lg font-semibold text-slate-800">Create a mock test</h2>
+        <p className="text-sm text-slate-500 mb-4">Choose the exam. Its sections, duration and marking are filled in for you.</p>
+        <ExamCreateGrid mocksIndex={mocksIndex} onCreate={onCreateNew} onOpenExam={onOpenExam} />
+      </section>
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         {cards.map((c) => (
           <div key={c.label} className="bg-white border border-slate-200 rounded-lg p-4">
@@ -1489,38 +1564,40 @@ function DashboardView({ mocksIndex, questionCounts, onGoList, onCreateNew }) {
         ))}
       </div>
 
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-semibold text-slate-700">Recent mocks</h2>
-        <button onClick={onGoList} className="text-xs text-blue-700 font-medium">
-          View all →
-        </button>
-      </div>
+      <GmatSnapToggle />
 
-      {mocksIndex.length === 0 ? (
-        <div className="bg-white border border-dashed border-slate-200 rounded-lg p-10 text-center">
-          <p className="text-sm text-slate-400 mb-3">No mocks yet.</p>
-          <button
-            onClick={onCreateNew}
-            className="inline-flex items-center gap-1.5 bg-blue-900 text-white text-sm px-4 py-2 rounded-md"
-          >
-            <Plus size={15} /> Create New Mock Test
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {[...mocksIndex]
-            .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-            .slice(0, 5)
-            .map((m) => (
-              <div key={m.id} className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-medium text-slate-800">{m.title}</div>
-                  <div className="text-xs text-slate-400">Mock {String(m.mockNumber).padStart(2, "0")}</div>
-                </div>
-                <StatusBadge status={m.status} />
-              </div>
-            ))}
-        </div>
+      {mocksIndex.length > 0 && (
+        <>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-slate-700">Recent mocks</h2>
+            <button onClick={() => onOpenExam("all")} className="text-xs text-blue-700 font-medium">
+              View all →
+            </button>
+          </div>
+          <div className="space-y-2">
+            {[...mocksIndex]
+              .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+              .slice(0, 5)
+              .map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => onEdit(m.id)}
+                  className="w-full text-left bg-white border border-slate-200 hover:border-blue-300 rounded-lg px-4 py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-800">{m.title}</div>
+                    <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${EXAM_THEME[getExamKey(m)].badgeBg}`}>
+                        {getExam(m).label}
+                      </span>
+                      Mock {String(m.mockNumber).padStart(2, "0")}
+                    </div>
+                  </div>
+                  <StatusBadge status={m.status} />
+                </button>
+              ))}
+          </div>
+        </>
       )}
     </div>
   );
@@ -1529,12 +1606,14 @@ function DashboardView({ mocksIndex, questionCounts, onGoList, onCreateNew }) {
 // ============================================================================
 // MOCK LIST
 // ============================================================================
-function MockListView({ mocksIndex, questionCounts, onEdit, onPreview, onRun, onDuplicate, onTogglePublish, onDeleteRequest }) {
+function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChange, onCreateNew, onEdit, onPreview, onRun, onDuplicate, onTogglePublish, onDeleteRequest }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all"); // 'all' | 'full' | 'sectional'
-  const [examFilter, setExamFilter] = useState("all"); // 'all' | 'ssc_cgl' | 'gmat'
+  // Exams folded shut in the "All exams" view.
+  const [collapsed, setCollapsed] = useState({});
 
+  const isFiltering = !!query || statusFilter !== "all" || typeFilter !== "all";
   const filtered = mocksIndex.filter((m) => {
     const matchesQuery =
       !query ||
@@ -1545,9 +1624,41 @@ function MockListView({ mocksIndex, questionCounts, onEdit, onPreview, onRun, on
     const matchesExam = examFilter === "all" || getExamKey(m) === examFilter;
     return matchesQuery && matchesStatus && matchesType && matchesExam;
   });
+  // One group per exam, in the platform's exam order. While searching, exams
+  // with no match are left out; otherwise an exam with no mocks still shows,
+  // so there is always a place to create its first one.
+  const groups = EXAM_LIST.filter((exam) => examFilter === "all" || examFilter === exam.key)
+    .map((exam) => ({
+      exam,
+      mocks: filtered.filter((m) => getExamKey(m) === exam.key).sort((a, b) => a.mockNumber - b.mockNumber),
+    }))
+    .filter((g) => g.mocks.length > 0 || !isFiltering);
+  const examTabs = [
+    { key: "all", label: "All exams", count: mocksIndex.length },
+    ...EXAM_LIST.map((exam) => ({
+      key: exam.key,
+      label: exam.label,
+      count: mocksIndex.filter((m) => getExamKey(m) === exam.key).length,
+    })),
+  ];
 
   return (
     <div>
+      <div className="flex flex-wrap gap-2 mb-4">
+        {examTabs.map((t) => (
+          <button
+            key={t.key}
+            onClick={() => onExamFilterChange(t.key)}
+            aria-pressed={examFilter === t.key}
+            className={`text-sm px-3 py-2 rounded-lg border font-medium flex items-center gap-2 transition-colors ${
+              examFilter === t.key ? "bg-blue-900 text-white border-blue-900" : "bg-white text-slate-600 border-slate-200 hover:border-blue-300"
+            }`}
+          >
+            {t.label}
+            <span className={`text-xs px-1.5 rounded ${examFilter === t.key ? "bg-white/20" : "bg-slate-100 text-slate-500"}`}>{t.count}</span>
+          </button>
+        ))}
+      </div>
       <div className="flex flex-wrap gap-2 mb-4">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
@@ -1576,26 +1687,51 @@ function MockListView({ mocksIndex, questionCounts, onEdit, onPreview, onRun, on
           <option value={MOCK_TYPES.FULL}>Full Mock</option>
           <option value={MOCK_TYPES.SECTIONAL}>Sectional Mock</option>
         </select>
-        <select
-          value={examFilter}
-          onChange={(e) => setExamFilter(e.target.value)}
-          className="text-sm border border-slate-200 rounded-md px-3 py-2"
-        >
-          <option value="all">All exams</option>
-          {EXAM_LIST.map((exam) => (
-            <option key={exam.key} value={exam.key}>{exam.label}</option>
-          ))}
-        </select>
       </div>
 
-      {filtered.length === 0 ? (
+      {groups.length === 0 && (
         <div className="bg-white border border-dashed border-slate-200 rounded-lg p-10 text-center text-sm text-slate-400">
           No mocks match.
         </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered
-            .sort((a, b) => a.mockNumber - b.mockNumber)
+      )}
+      {groups.map(({ exam, mocks }) => {
+        const theme = EXAM_THEME[exam.key];
+        const isCollapsed = examFilter === "all" && !isFiltering && !!collapsed[exam.key];
+        return (
+        <section key={exam.key} className="mb-8">
+          <div className="flex items-center gap-3 mb-3 pb-2 border-b border-slate-200">
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${theme.iconBg}`}>
+              <theme.icon size={16} />
+            </div>
+            <h2 className="text-base font-semibold text-slate-800">{exam.label}</h2>
+            <span className="text-xs text-slate-500">
+              {mocks.length} mock{mocks.length === 1 ? "" : "s"}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              {examFilter === "all" && !isFiltering && mocks.length > 0 && (
+                <button
+                  onClick={() => setCollapsed((c) => ({ ...c, [exam.key]: !c[exam.key] }))}
+                  aria-expanded={!isCollapsed}
+                  className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 px-2 py-1.5"
+                >
+                  {isCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />} {isCollapsed ? "Show" : "Hide"}
+                </button>
+              )}
+              <button
+                onClick={() => onCreateNew(exam.key)}
+                className="flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                <Plus size={13} /> Create {exam.label} mock
+              </button>
+            </div>
+          </div>
+          {mocks.length === 0 && (
+            <div className="bg-white border border-dashed border-slate-200 rounded-lg px-4 py-6 text-center text-sm text-slate-500">
+              No {exam.label} mocks yet.
+            </div>
+          )}
+        {!isCollapsed && <div className="space-y-3">
+          {mocks
             .map((m) => {
               const applicableSections = sectionsForMock(m);
               const totalRequired = applicableSections.reduce((sum, s) => sum + requiredCountFor(m, s.key), 0);
@@ -1650,8 +1786,10 @@ function MockListView({ mocksIndex, questionCounts, onEdit, onPreview, onRun, on
                 </div>
               );
             })}
-        </div>
-      )}
+        </div>}
+        </section>
+        );
+      })}
     </div>
   );
 }
@@ -1756,7 +1894,7 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
 
           <div className="col-span-2">
             <label className="block text-xs font-medium text-slate-500 mb-1">Exam</label>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {EXAM_LIST.map((exam) => (
                 <button
                   key={exam.key}
@@ -4445,6 +4583,9 @@ function AdminPanel() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [pendingNav, setPendingNav] = useState(null);
+  const [listExam, setListExam] = useState("all"); // which exam the Mock Tests screen is showing
+  const [choosingExam, setChoosingExam] = useState(false); // sidebar's "Create New Mock" popup
+  const creatingRef = useRef(false); // blocks a double click from creating two mocks
 
   useEffect(() => {
     (async () => {
@@ -4481,6 +4622,13 @@ function AdminPanel() {
       setActiveMockId(null);
     });
   }
+  function openExamList(examKey) {
+    requestNav(() => {
+      setListExam(examKey);
+      setView("list");
+      setActiveMockId(null);
+    });
+  }
   function openEditor(mockId) {
     requestNav(() => {
       setActiveMockId(mockId);
@@ -4504,28 +4652,44 @@ function AdminPanel() {
     });
   }
 
-  async function createMock() {
+  function requestCreate(examKey) {
+    setChoosingExam(false);
+    requestNav(() => createMock(examKey));
+  }
+
+  async function createMock(examKey) {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    const exam = EXAMS[examKey] || EXAMS[DEFAULT_EXAM];
     const newMock = {
       id: generateId("mock"),
       mockNumber: nextMockNumber(mocksIndex),
-      title: `New Mock Test ${String(nextMockNumber(mocksIndex)).padStart(2, "0")}`,
+      title: `New ${exam.label} Mock ${String(nextMockNumber(mocksIndex)).padStart(2, "0")}`,
       description: "",
       instructions: "",
-      duration: EXAMS[DEFAULT_EXAM].fullDuration,
-      totalMarks: EXAMS[DEFAULT_EXAM].fullTotalMarks,
-      negativeMarking: EXAMS[DEFAULT_EXAM].defaultNegativeMarking,
+      duration: exam.fullDuration,
+      totalMarks: exam.fullTotalMarks,
+      negativeMarking: exam.defaultNegativeMarking,
       status: "draft",
       mockType: MOCK_TYPES.FULL,
-      exam: DEFAULT_EXAM,
+      exam: exam.key,
       sectionalKey: null,
-      sectionalQuestionCount: EXAMS[DEFAULT_EXAM].sections[0].questionCount,
+      sectionalQuestionCount: exam.sections[0].questionCount,
       videoUrl: null,
       createdAt: nowISO(),
       updatedAt: nowISO(),
     };
     const updated = [...mocksIndex, newMock];
+    try {
+      await saveMocksIndex(updated);
+    } catch (err) {
+      showToast(`Could not create the mock — ${err.message || "please try again"}`, "error");
+      return;
+    } finally {
+      creatingRef.current = false;
+    }
     setMocksIndex(updated);
-    await saveMocksIndex(updated);
+    setListExam(exam.key);
     setQuestionsCache((c) => ({ ...c, [newMock.id]: emptySectionMap() }));
     setActiveMockId(newMock.id);
     setView("editor");
@@ -4698,7 +4862,7 @@ function AdminPanel() {
 
   const NAV = [
     { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, onClick: goDashboard },
-    { key: "list", label: "Mock Tests", icon: ListChecks, onClick: goList },
+    { key: "list", label: "Mock Tests", icon: ListChecks, onClick: () => openExamList("all") },
     { key: "analytics", label: "Analytics", icon: Activity, onClick: () => setView("analytics") },
     { key: "practiceBank", label: "Practice Bank", icon: BookOpen, onClick: () => setView("practiceBank") },
     { key: "leads", label: "Leads", icon: Users, onClick: () => setView("leads") },
@@ -4730,7 +4894,7 @@ function AdminPanel() {
           ))}
         </nav>
         <div className="p-3">
-          <button onClick={createMock} className="w-full flex items-center justify-center gap-1.5 bg-blue-600 text-white text-sm py-2 rounded-md">
+          <button onClick={() => setChoosingExam(true)} className="w-full flex items-center justify-center gap-1.5 bg-blue-600 text-white text-sm py-2 rounded-md">
             <Plus size={14} /> Create New Mock
           </button>
         </div>
@@ -4775,12 +4939,15 @@ function AdminPanel() {
             the fact avoids that whole class of bug. */}
         <main className={`flex-1 overflow-auto print:overflow-visible print:h-auto print:p-0 ${view === "run" ? "" : "p-6"}`}>
           {view === "dashboard" && (
-            <DashboardView mocksIndex={mocksIndex} questionCounts={questionsCache} onGoList={goList} onCreateNew={createMock} />
+            <DashboardView mocksIndex={mocksIndex} questionCounts={questionCounts} onOpenExam={openExamList} onCreateNew={requestCreate} onEdit={openEditor} />
           )}
           {view === "list" && (
             <MockListView
               mocksIndex={mocksIndex}
               questionCounts={questionCounts}
+              examFilter={listExam}
+              onExamFilterChange={setListExam}
+              onCreateNew={requestCreate}
               onEdit={openEditor}
               onPreview={openPreview}
               onRun={openRun}
@@ -4823,6 +4990,9 @@ function AdminPanel() {
         </main>
       </div>
 
+      {choosingExam && (
+        <CreateMockModal mocksIndex={mocksIndex} onCreate={requestCreate} onClose={() => setChoosingExam(false)} />
+      )}
       {deleteTarget && (
         <ConfirmModal
           title="Delete this mock?"
