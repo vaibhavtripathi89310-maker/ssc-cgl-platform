@@ -18,6 +18,7 @@ const SECTION_KEYS = [
   "gi_reasoning", "general_awareness", "quant_aptitude", "english_comprehension",
   "quant", "verbal", "data_insights",
   "xat_valr", "xat_dm", "xat_qadi",
+  "xgmt_qa", "xgmt_valr", "xgmt_di", "xgmt_eqga",
 ];
 
 // XAT questions can carry a shared passage / caselet / data set. The questions

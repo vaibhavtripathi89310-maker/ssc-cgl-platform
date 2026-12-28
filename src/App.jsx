@@ -286,6 +286,35 @@ const EXAMS = {
     optionCount: 5,
     unattemptedFreeCount: 8,
     unattemptedPenalty: 0.1,
+    allowPassage: true,
+  },
+  // XGMT (XIM General Management Test, XIM University) — from XIM's official
+  // "XGMT Guidelines 2027": 120 minutes, 4 sections shown in RANDOM order,
+  // each with its own time limit; finishing a section early means waiting for
+  // the next one, and there is no going back. +3 per correct, -1 per wrong,
+  // 0 for unattempted, 4 options.
+  // XIM does NOT publish question counts or minutes per section. The counts
+  // below follow the 110-question split reported by MBAUniverse for 2027
+  // (GA 20 + EQ 20 = 40 here); the minutes are our estimate, adding up to 120.
+  // Change questionCount / minutes here if XIM announces them.
+  xgmt: {
+    key: "xgmt",
+    label: "XGMT",
+    tagline: "XGMT — Quantitative Aptitude, Verbal Ability & Logical Reasoning, Data Interpretation, and Emotional Quotient & General Awareness.",
+    sections: [
+      { key: "xgmt_qa", label: "Quantitative Aptitude", short: "QA", questionCount: 20, minutes: 35 },
+      { key: "xgmt_valr", label: "Verbal Ability & Logical Reasoning", short: "VA&LR", questionCount: 35, minutes: 30 },
+      { key: "xgmt_di", label: "Data Interpretation", short: "DI", questionCount: 15, minutes: 25 },
+      { key: "xgmt_eqga", label: "Emotional Quotient & General Awareness", short: "EQ&GA", questionCount: 40, minutes: 30 },
+    ],
+    hasNegativeMarking: true,
+    defaultNegativeMarking: 1,
+    fullDuration: 120,
+    fullTotalMarks: 330,
+    timerMode: "sectional",
+    randomSectionOrder: true,
+    waitForSectionEnd: true,
+    allowPassage: true,
   },
   // UPPCS's two Prelims papers are genuinely separate exams in real life —
   // different sittings, different candidates sometimes only taking one,
@@ -380,6 +409,13 @@ const EXAM_THEME = {
     badgeBg: "bg-indigo-50 text-indigo-700",
     iconBg: "bg-indigo-100 text-indigo-700",
   },
+  xgmt: {
+    icon: Layers,
+    gradient: "from-cyan-600 to-sky-800",
+    ring: "hover:border-cyan-300",
+    badgeBg: "bg-cyan-50 text-cyan-700",
+    iconBg: "bg-cyan-100 text-cyan-700",
+  },
   // Same rose/orange family for both UPPCS papers — the shared color (plus
   // the shared "UPPCS" label prefix) is what visually signals they're the
   // same domain, since EXAM_LIST/EXAM_THEME have no actual grouping concept.
@@ -436,6 +472,24 @@ function sectionsForMock(mock) {
     return found.length ? found : exam.sections;
   }
   return exam.sections;
+}
+// Seconds one section of a locked-section mock gets. Exams whose sections set
+// `minutes` split the mock's duration in that ratio; every other exam splits
+// it equally, as before.
+function sectionSecondsFor(mock, sectionKey) {
+  const sections = sectionsForMock(mock);
+  const section = sections.find((s) => s.key === sectionKey);
+  const totalMinutes = sections.reduce((sum, s) => sum + (s.minutes || 0), 0);
+  const share = section?.minutes && totalMinutes ? section.minutes / totalMinutes : 1 / sections.length;
+  return Math.round(mock.duration * 60 * share);
+}
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 // How many questions a given section must have in THIS mock — the section's
 // standard count for every section of a Full Mock (unchanged), or the
@@ -638,6 +692,10 @@ function normalizeSectionLabel(input, candidateSections = ALL_SECTIONS) {
     if (sec.key === "xat_valr" && (s === "valr" || s.includes("verbal") || s.includes("logical"))) return true;
     if (sec.key === "xat_dm" && (s === "dm" || s.includes("decision"))) return true;
     if (sec.key === "xat_qadi" && (s === "qadi" || s === "qa&di" || s === "di" || s.includes("quant") || s.includes("data interpretation"))) return true;
+    if (sec.key === "xgmt_qa" && (s === "qa" || s.includes("quant"))) return true;
+    if (sec.key === "xgmt_valr" && (s === "valr" || s === "va&lr" || s === "va & lr" || s.includes("verbal") || s.includes("logical"))) return true;
+    if (sec.key === "xgmt_di" && (s === "di" || s.includes("data interpretation"))) return true;
+    if (sec.key === "xgmt_eqga" && (s === "eqga" || s === "eq&ga" || s === "eq & ga" || s === "eq" || s === "ga" || s.includes("emotional") || s.includes("awareness"))) return true;
     return false;
   });
   return found ? found.key : null;
@@ -1386,11 +1444,11 @@ function GmatSnapToggle() {
     <div className={`flex items-center justify-between gap-3 border rounded-lg px-4 py-3 mb-8 ${enabled ? "bg-emerald-50 border-emerald-200" : "bg-slate-100 border-slate-200"}`}>
       <div>
         <div className="text-sm font-medium text-slate-800">
-          {enabled ? "Other exams (GMAT, SNAP, UPPCS) are visible to students" : "Other exams (GMAT, SNAP, UPPCS) are hidden from students"}
+          {enabled ? "Other exams (GMAT, SNAP, XAT, XGMT, UPPCS) are visible to students" : "Other exams (GMAT, SNAP, XAT, XGMT, UPPCS) are hidden from students"}
         </div>
         <div className="text-xs text-slate-500 mt-0.5">
           {enabled
-            ? "Students see all three exams on the exam-picker screen."
+            ? "Students see all exams on the exam-picker screen."
             : "Students only see SSC CGL until you turn this on — SSC CGL is never affected by this switch."}
         </div>
       </div>
@@ -2219,7 +2277,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
         <div className="mb-3">
           <QuestionForm
             optionCount={getExam(mock).optionCount || 4}
-            allowPassage={getExamKey(mock) === "xat"}
+            allowPassage={!!getExam(mock).allowPassage}
             onSave={(q) => {
               if (atCap) {
                 setAddingNew(false);
@@ -2295,7 +2353,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
                   {editingId === q.id && (
                     <tr>
                       <td colSpan={6} className="px-3 pb-3">
-                        <QuestionForm initial={q} optionCount={getExam(mock).optionCount || 4} allowPassage={getExamKey(mock) === "xat"} onSave={saveEditedQuestion} onCancel={() => setEditingId(null)} />
+                        <QuestionForm initial={q} optionCount={getExam(mock).optionCount || 4} allowPassage={!!getExam(mock).allowPassage} onSave={saveEditedQuestion} onCancel={() => setEditingId(null)} />
                       </td>
                     </tr>
                   )}
@@ -2640,7 +2698,9 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
   const [sectionIdx, setSectionIdx] = useState(0);
   const [qIdx, setQIdx] = useState(0);
   const [answers, setAnswers] = useState({}); // questionId -> optionIndex
-  const sections = sectionsForMock(mock);
+  // Some exams (XGMT) show their sections in a random order — picked once when
+  // the attempt starts, so it stays fixed for the rest of the attempt.
+  const [sections] = useState(() => (getExam(mock).randomSectionOrder ? shuffled(sectionsForMock(mock)) : sectionsForMock(mock)));
   // SNAP's real format has no per-section lock: one composite timer for the
   // whole test, free navigation between any section's questions the entire
   // time. SSC CGL/GMAT lock one section at a time with its own timer slice.
@@ -2650,7 +2710,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
   const [visited, setVisited] = useState({}); // questionId -> true
   const [marked, setMarked] = useState({}); // questionId -> true
   const [timeLeft, setTimeLeft] = useState(
-    isComposite ? Math.round(mock.duration * 60) : Math.round((mock.duration / sections.length) * 60)
+    isComposite ? Math.round(mock.duration * 60) : sectionSecondsFor(mock, sections[0].key)
   );
   const [timerHidden, setTimerHidden] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -2705,7 +2765,11 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
   const q = list[qIdx];
   const currentSectionLabel = isComposite ? q?._sectionLabel || sections[0]?.label : section?.label;
   const isLastSection = sectionIdx === sections.length - 1;
-  const perSectionSeconds = Math.round((mock.duration / sections.length) * 60);
+  const perSectionSeconds = sectionSecondsFor(mock, section?.key);
+  const nextSectionSeconds = isLastSection ? 0 : sectionSecondsFor(mock, sections[sectionIdx + 1].key);
+  // XGMT: a finished section can't be left early — wait for its timer. Admin
+  // preview is exempt so a mock can be checked without sitting it out.
+  const mustWaitForSection = !!getExam(mock).waitForSectionEnd && !isLastSection && !adminMode;
   // Denominator for the countdown ring — same value timeLeft was initialized
   // from, and the same value it resets to on a section change, so it never
   // needs to change mid-run.
@@ -2733,7 +2797,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
     flushTime();
     setSectionIdx(nextIdx);
     setQIdx(0);
-    setTimeLeft(perSectionSeconds);
+    setTimeLeft(sectionSecondsFor(mock, sections[nextIdx].key));
   }
 
   const advanceSection = useCallback(() => {
@@ -2745,9 +2809,9 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
     setToast(`Time up for ${section.label} — moving to the next section.`);
     setSectionIdx((i) => i + 1);
     setQIdx(0);
-    setTimeLeft(perSectionSeconds);
+    setTimeLeft(nextSectionSeconds);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLastSection, section, perSectionSeconds, q]);
+  }, [isLastSection, section, nextSectionSeconds, q]);
 
   useEffect(() => {
     if (finished) return;
@@ -3023,7 +3087,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
         const totalQ = sections.reduce((sum, s) => sum + (questions[s.key]?.length || 0), 0);
         return totalQ > 0 ? (mock.duration * 60) / totalQ : 60;
       }
-      return perSectionSeconds / ((questions[sectionKey] || []).length || 1);
+      return sectionSecondsFor(mock, sectionKey) / ((questions[sectionKey] || []).length || 1);
     }
     function timeBadge(qq, sectionKey) {
       const t = timeSpent[qq.id] || 0;
@@ -3631,7 +3695,12 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
               the palette tells you where you are, these tell you how to
               leave. */}
           <div className="flex flex-col gap-2 mt-5">
-            {!isComposite && (
+            {!isComposite && mustWaitForSection && (
+              <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2.5">
+                The next section starts automatically when this section's time is up. Finished early? Use the time to review.
+              </div>
+            )}
+            {!isComposite && !mustWaitForSection && (
               <button onClick={requestNextSection} className="w-full text-sm px-4 py-2.5 rounded-lg border border-slate-300 text-slate-600 bg-white">
                 {isLastSection ? "Finish exam" : `Next section: ${sections[sectionIdx + 1]?.label}`} →
               </button>
@@ -4888,7 +4957,9 @@ function StudentInstructionsView({ mock, questionCount, onStart, onBack, viaChal
               {sections.map((s) => (
                 <div key={s.key} className="flex justify-between text-sm bg-slate-50 rounded-lg px-3 py-2.5 hover:bg-slate-100 transition-colors">
                   <span className="text-slate-600">{s.label}</span>
-                  <span className="text-slate-400">{requiredCountFor(mock, s.key)} questions</span>
+                  <span className="text-slate-400">
+                    {requiredCountFor(mock, s.key)} questions{s.minutes ? ` · ${Math.round(sectionSecondsFor(mock, s.key) / 60)} min` : ""}
+                  </span>
                 </div>
               ))}
             </div>
@@ -4906,6 +4977,8 @@ function StudentInstructionsView({ mock, questionCount, onStart, onBack, viaChal
                   <>
                     <li>Each section has its own timer. Once time is up, you'll automatically move to the next section.</li>
                     <li>Once you leave a section, you cannot return to it.</li>
+                    {getExam(mock).randomSectionOrder && sections.length > 1 && <li>Sections appear in a random order.</li>}
+                    {getExam(mock).waitForSectionEnd && sections.length > 1 && <li>If you finish a section early, you must wait for its time to end before the next one starts.</li>}
                   </>
                 )}
                 <li>{mock.negativeMarking > 0 ? `Negative marking: ${mock.negativeMarking} mark(s) deducted per wrong answer.` : "No negative marking — attempt every question."}</li>
@@ -5747,8 +5820,6 @@ function useSectionStats(attempts, mocksIndex) {
       attempts.forEach((a) => {
         const meta = mockMeta[a.mockId];
         if (!meta?.mock) return;
-        const applicableSections = sectionsForMock(meta.mock);
-        const perSectionSeconds = (meta.mock.duration / applicableSections.length) * 60;
         Object.entries(a.answers || {}).forEach(([qId, sel]) => {
           const q = qLookup[qId];
           if (!q) return;
@@ -5764,7 +5835,7 @@ function useSectionStats(attempts, mocksIndex) {
           // question reads as a rushed guess, not a content gap — this is
           // an estimate (students don't self-tag guesses), not an exact count.
           const sectionQCount = (meta.qMap[q.sectionKey] || []).length || 1;
-          const parTime = perSectionSeconds / sectionQCount;
+          const parTime = sectionSecondsFor(meta.mock, q.sectionKey) / sectionQCount;
           const spent = (a.timeSpent || {})[qId] || 0;
           if (spent < parTime * 0.4) {
             silly.push({
