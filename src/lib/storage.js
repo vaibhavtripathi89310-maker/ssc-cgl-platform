@@ -27,11 +27,27 @@ const SECTION_KEYS = [
 // stored inside `text` as  <passage> + PASSAGE_SEP + <question>  and split
 // apart again when loading. Questions without a passage are stored unchanged.
 const PASSAGE_SEP = "\n\n[[QUESTION]]\n\n";
-const packText = (q) => (q.passage ? q.passage + PASSAGE_SEP + q.text : q.text);
-function unpackText(text) {
-  const i = typeof text === "string" ? text.indexOf(PASSAGE_SEP) : -1;
-  if (i < 0) return { text };
-  return { passage: text.slice(0, i), text: text.slice(i + PASSAGE_SEP.length) };
+// A question's image (a URL, or a small embedded image — see questionImages.js)
+// travels the same way, in front of everything else:
+//   [[IMAGE]]<src>[[/IMAGE]]<passage + question as above>
+const IMAGE_OPEN = "[[IMAGE]]";
+const IMAGE_CLOSE = "[[/IMAGE]]";
+const packText = (q) =>
+  (q.image ? IMAGE_OPEN + q.image + IMAGE_CLOSE : "") + (q.passage ? q.passage + PASSAGE_SEP + q.text : q.text);
+function unpackText(raw) {
+  if (typeof raw !== "string") return { text: raw };
+  let text = raw;
+  const out = {};
+  if (text.startsWith(IMAGE_OPEN)) {
+    const end = text.indexOf(IMAGE_CLOSE);
+    if (end > 0) {
+      out.image = text.slice(IMAGE_OPEN.length, end);
+      text = text.slice(end + IMAGE_CLOSE.length);
+    }
+  }
+  const i = text.indexOf(PASSAGE_SEP);
+  if (i < 0) return { ...out, text };
+  return { ...out, passage: text.slice(0, i), text: text.slice(i + PASSAGE_SEP.length) };
 }
 const emptySectionMap = () => Object.fromEntries(SECTION_KEYS.map((k) => [k, []]));
 

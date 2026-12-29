@@ -11,7 +11,7 @@ import {
   TrendingUp, Target, Youtube, Trophy, Flame, Share2, BarChart2,
   Swords, ThumbsUp, ThumbsDown, Link2, Activity,
   Landmark, GraduationCap, Award, Sparkles, FileText, Layers, BookOpen, Users,
-  Zap, ShieldCheck, MousePointerClick, Puzzle, Calculator, Bell, BellOff, ScrollText,
+  Zap, ShieldCheck, MousePointerClick, Puzzle, Calculator, Bell, BellOff, ScrollText, ImagePlus,
 } from "lucide-react";
 import {
   loadMocksIndex, saveMocksIndex, loadMockQuestions, saveMockQuestions, deleteMockQuestions,
@@ -29,6 +29,7 @@ import {
 } from "./lib/storage";
 import { signIn, signOut, signInWithGoogle, getSession, onAuthStateChange } from "./lib/auth";
 import { analyzeAttempt } from "./lib/aiAnalysis";
+import { prepareQuestionImage, isValidImageSrc } from "./lib/questionImages";
 import { getDeviceId } from "./lib/device";
 import { pushSupported, getExistingSubscription, subscribeToPush, unsubscribeFromPush, notifyStudentsOfNewMock } from "./lib/pushNotifications";
 import {
@@ -836,6 +837,7 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
     if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer >= optionCount)
       return fail(`Invalid answer index "${q.answer}" — must be a whole number from 0 to ${optionCount - 1}.`);
     if (q.passage !== undefined && q.passage !== null && typeof q.passage !== "string") return fail("'passage' must be text.");
+    if (q.image && !isValidImageSrc(q.image)) return fail("'image' must be a full https:// link to an image.");
     if (!q.explanation || typeof q.explanation !== "string" || !q.explanation.trim()) return fail("Missing explanation.");
     if (q.section) {
       const normalized = normalizeSectionLabel(q.section, examSections);
@@ -848,6 +850,7 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
     cleaned.push({
       id: q.id,
       ...(q.passage && q.passage.trim() ? { passage: q.passage.trim() } : {}),
+      ...(q.image ? { image: q.image.trim() } : {}),
       text: q.text.trim(),
       options: q.options.map((o) => o.trim()),
       answer: q.answer,
@@ -934,6 +937,39 @@ function PassageBox({ passage }) {
     <div className="mb-4 max-h-72 overflow-auto whitespace-pre-line rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">
       <MathText text={passage} />
     </div>
+  );
+}
+// A question's graph / chart / figure. Tapping it opens a larger view on top of
+// the page, so a student never has to leave the test to read a dense graph.
+function QuestionImage({ src }) {
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    if (!zoomed) return;
+    const onKey = (e) => e.key === "Escape" && setZoomed(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomed]);
+  if (!src) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setZoomed(true)} aria-label="Enlarge the question image" className="block mb-4 max-w-full cursor-zoom-in">
+        <img src={src} alt="Figure for this question" className="max-w-full max-h-96 object-contain rounded-lg border border-slate-200 bg-white" />
+      </button>
+      {zoomed && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Question image"
+          onClick={() => setZoomed(false)}
+          className="print:hidden fixed inset-0 z-50 bg-slate-900/80 overflow-auto p-4 flex cursor-zoom-out"
+        >
+          <button type="button" aria-label="Close" className="fixed top-3 right-3 bg-white text-slate-700 rounded-full p-2 shadow">
+            <X size={18} />
+          </button>
+          <img src={src} alt="Figure for this question, enlarged" className="m-auto w-full max-w-5xl object-contain bg-white rounded-lg" />
+        </div>
+      )}
+    </>
   );
 }
 function StatusBadge({ status }) {
@@ -2190,8 +2226,34 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
   const [q, setQ] = useState(
     initial || { id: generateId("q"), text: "", options: Array(optionCount).fill(""), answer: 0, explanation: "", difficulty: "Moderate", topic: "" }
   );
+  const [imageBusy, setImageBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [dragging, setDragging] = useState(false);
+
+  async function attachImage(file) {
+    if (!file) return;
+    setFormError("");
+    setImageBusy(true);
+    try {
+      const image = await prepareQuestionImage(file);
+      setQ((cur) => ({ ...cur, image }));
+    } catch (err) {
+      setFormError(err.message || "Could not add this image.");
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
   return (
-    <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2.5">
+    <div
+      className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2.5"
+      onPaste={(e) => {
+        const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+        if (!file) return; // ordinary text paste
+        e.preventDefault();
+        attachImage(file);
+      }}
+    >
       {allowPassage && (
         <textarea
           value={q.passage || ""}
@@ -2208,6 +2270,42 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
         rows={2}
         className="w-full text-sm border border-slate-200 rounded-md px-3 py-2"
       />
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          attachImage(e.dataTransfer.files?.[0]);
+        }}
+        className={`rounded-md border border-dashed p-3 ${dragging ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white"}`}
+      >
+        {q.image && <img src={q.image} alt="Image on this question" className="max-h-56 max-w-full object-contain rounded border border-slate-200 mb-2" />}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border border-blue-200 bg-blue-50 text-blue-800 cursor-pointer focus-within:ring-2 focus-within:ring-blue-300">
+            <ImagePlus size={14} /> {imageBusy ? "Adding image..." : q.image ? "Change image" : "Add image"}
+            <input
+              type="file"
+              accept="image/*"
+              disabled={imageBusy}
+              className="sr-only"
+              onChange={(e) => {
+                attachImage(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          {q.image && (
+            <button type="button" onClick={() => setQ({ ...q, image: null })} className="text-xs px-3 py-1.5 rounded-md border border-red-200 text-red-600 bg-white">
+              Remove image
+            </button>
+          )}
+          <span className="text-xs text-slate-500">Graph, chart or figure. You can also drop it here, or copy it and press Ctrl+V.</span>
+        </div>
+      </div>
       {q.options.map((opt, i) => (
         <div key={i} className="flex items-center gap-2">
           <input
@@ -2253,17 +2351,22 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
           className="flex-1 text-sm border border-slate-200 rounded-md px-3 py-1.5"
         />
       </div>
+      {formError && <div role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">{formError}</div>}
       <div className="flex justify-end gap-2 pt-1">
         <button onClick={onCancel} className="text-xs px-3 py-1.5 rounded-md border border-slate-200 text-slate-600">
           Cancel
         </button>
         <button
+          disabled={imageBusy}
           onClick={() => {
-            if (!q.text.trim() || q.options.some((o) => !o.trim()) || !q.explanation.trim()) return;
-            const { passage, ...rest } = q;
-            onSave({ ...rest, ...(passage && passage.trim() ? { passage: passage.trim() } : {}), topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
+            if (!q.text.trim() || q.options.some((o) => !o.trim()) || !q.explanation.trim()) {
+              setFormError("Fill in the question text, every option and the explanation before saving.");
+              return;
+            }
+            const { passage, image, ...rest } = q;
+            onSave({ ...rest, ...(image ? { image } : {}), ...(passage && passage.trim() ? { passage: passage.trim() } : {}), topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
           }}
-          className="text-xs px-3 py-1.5 rounded-md bg-blue-900 text-white"
+          className="text-xs px-3 py-1.5 rounded-md bg-blue-900 text-white disabled:opacity-50"
         >
           Save question
         </button>
@@ -2331,7 +2434,13 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
       // this section replaces it in place (same position); anything with a
       // genuinely new id is appended after.
       const byId = new Map(result.questions.map((q) => [q.id, q]));
-      const updated = list.map((q) => byId.get(q.id) || q);
+      // Text fixes re-uploaded as JSON rarely mention the image, so a question
+      // keeps the one it has unless the upload brings its own.
+      const updated = list.map((q) => {
+        const incoming = byId.get(q.id);
+        if (!incoming) return q;
+        return q.image && !incoming.image ? { ...incoming, image: q.image } : incoming;
+      });
       const added = result.questions.filter((q) => !list.some((existing) => existing.id === q.id));
       persist([...updated, ...added]);
     }
@@ -2519,7 +2628,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
             disabled={atCap}
             className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-md border border-slate-200 text-slate-600 disabled:opacity-40"
           >
-            <Plus size={12} /> Add single question
+            <ImagePlus size={13} /> Add question (text or image)
           </button>
         </div>
       </div>
@@ -2572,6 +2681,7 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
                     </td>
                     <td className="px-3 py-2 text-slate-400 text-xs">{i + 1}</td>
                     <td className="px-3 py-2 text-slate-700">
+                      {q.image && <img src={q.image} alt="Image on this question" className="max-h-24 max-w-[200px] object-contain rounded border border-slate-200 mb-1.5" />}
                       <MathText text={q.text} />
                       <div className="text-[10px] font-mono text-slate-300 mt-1" title="Re-upload this id via Add / Update Questions to fix this question">
                         id: {q.id}
@@ -2591,6 +2701,14 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
                         </button>
                         <button onClick={() => duplicateQuestion(q)} disabled={atCap} className="text-slate-300 hover:text-blue-600 disabled:opacity-30">
                           <Copy size={13} />
+                        </button>
+                        <button
+                          onClick={() => setEditingId(editingId === q.id ? null : q.id)}
+                          title={q.image ? "Change image" : "Add image"}
+                          aria-label={q.image ? "Change image" : "Add image"}
+                          className={q.image ? "text-blue-600" : "text-slate-300 hover:text-blue-600"}
+                        >
+                          <ImagePlus size={14} />
                         </button>
                         <button onClick={() => setEditingId(editingId === q.id ? null : q.id)} className="text-slate-300 hover:text-blue-600">
                           <Pencil size={13} />
@@ -2704,6 +2822,7 @@ function PreviewView({ mock, questions }) {
           </div>
           <PassageBox passage={q.passage} />
           <p className="text-slate-800 mb-4"><MathText text={q.text} /></p>
+          <QuestionImage key={q.id} src={q.image} />
           <div className="space-y-2">
             {q.options.map((opt, i) => (
               <div
@@ -3814,6 +3933,7 @@ function RunMockView({ mock, questions, onExit, challengeId, adminMode = false }
 
               <PassageBox passage={q.passage} />
               <p className="text-lg leading-relaxed text-slate-900 mb-4 font-medium"><MathText text={q.text} /></p>
+              <QuestionImage key={q.id} src={q.image} />
 
               <div className="space-y-2">
                 {q.options.map((opt, i) => (
@@ -4865,7 +4985,11 @@ function AdminPanel() {
 
   async function updateQuestionsForActiveMock(newQuestionsMap) {
     setQuestionsCache((c) => ({ ...c, [activeMockId]: newQuestionsMap }));
-    await saveMockQuestions(activeMockId, newQuestionsMap);
+    try {
+      await saveMockQuestions(activeMockId, newQuestionsMap);
+    } catch (err) {
+      showToast(`Questions were NOT saved — ${err.message || "check your connection"}. Try again before leaving this page.`, "error");
+    }
   }
 
   async function togglePublish(mock) {
@@ -5755,7 +5879,7 @@ function buildAnalysisPayload({ mock, sections, questions, answers, timeSpent, t
         problemQuestions.push({
           section: s.label,
           topic: qq.topic || s.label,
-          questionText: qq.text,
+          questionText: qq.image ? `${qq.text}\n(This question also has an image that is not included here — rely on the explanation for what it shows, and do not guess its contents.)` : qq.text,
           options: qq.options,
           correctAnswerText: qq.options[qq.answer],
           selectedAnswerText: isSkipped ? null : qq.options[sel],
@@ -5769,7 +5893,7 @@ function buildAnalysisPayload({ mock, sections, questions, answers, timeSpent, t
         slowCorrectQuestions.push({
           section: s.label,
           topic: qq.topic || s.label,
-          questionText: qq.text,
+          questionText: qq.image ? `${qq.text}\n(This question also has an image that is not included here — rely on the explanation for what it shows, and do not guess its contents.)` : qq.text,
           timeSpentSeconds: t,
           parTimeSeconds: Math.round(par),
         });
@@ -6032,7 +6156,9 @@ function AnswerReviewCard({ qq, sectionLabel, qNumber, sel, timeInfo, forceExpan
           <span className={`md:hidden inline-block mb-3 text-[11px] font-medium px-2 py-0.5 rounded-full border ${timeInfo.cls}`}>
             {timeInfo.label}
           </span>
+          <PassageBox passage={qq.passage} />
           <p className="text-sm text-slate-800 mb-3"><MathText text={qq.text} /></p>
+          <QuestionImage src={qq.image} />
           <div className="space-y-1.5">
             {qq.options.map((opt, oi) => {
               const isYourPick = sel === oi;
@@ -6519,9 +6645,11 @@ function WeakTopicPracticeView({ topics, onExit }) {
           </span>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-8">
+          <PassageBox passage={q.passage} />
           <p className="text-lg leading-relaxed text-slate-900 mb-6 font-medium">
             <MathText text={q.text} />
           </p>
+          <QuestionImage key={q.id} src={q.image} />
           <div className="space-y-3">
             {q.options.map((opt, i) => {
               const isRight = i === q.answer;
@@ -8763,9 +8891,11 @@ function ChallengeComparisonView({ challenge, mock, questions, creatorAttempt, o
                 <div className="text-xs text-slate-400 mb-2">
                   {s.label} · Q{i + 1}
                 </div>
+                <PassageBox passage={qq.passage} />
                 <p className="text-sm text-slate-800 mb-3">
                   <MathText text={qq.text} />
                 </p>
+                <QuestionImage src={qq.image} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div
                     className={`rounded-md px-3 py-2 border ${
