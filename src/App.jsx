@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback, useRef, useContext, createContext } from "react";
-import StudentHome from "./StudentHome";
 import heroCharacter from "./assets/hero-character.webp";
 import logoImg from "./assets/logo.webp";
 import signInBg from "./assets/sign-in-bg.webp";
@@ -7259,116 +7258,6 @@ function NotificationToggle({ userId }) {
   );
 }
 
-// Everything the student home page shows, worked out from the published mocks
-// and this student's own attempts (oldest first).
-function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, chosenExam, freeLeft }) {
-  const byId = new Map(publishedMocks.map((m) => [m.id, m]));
-  const taken = new Set([...(attemptedMockIds || []), ...attempts.map((a) => a.mockId)]);
-  const pctOf = (a) => Math.max(0, Math.min(100, Math.round((a.score / byId.get(a.mockId).totalMarks) * 100)));
-  const day = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const titleOf = (m) => m.title || `Mock ${m.mockNumber}`;
-  const questionsIn = (m) => sectionsForMock(m).reduce((sum, s) => sum + requiredCountFor(m, s.key), 0);
-
-  const visible = new Set(exams.flatMap((e) => examFamily(e.key).map((x) => x.key)));
-  const mocks = publishedMocks.filter((m) => visible.has(getExamKey(m)));
-  const known = attempts.filter((a) => byId.get(a.mockId)?.totalMarks > 0 && visible.has(getExamKey(byId.get(a.mockId))));
-
-  // Which exam the page is about: the one the student picked, else the one
-  // they took last, else the only one on offer. With several on offer and
-  // nothing to go by it stays null and the page asks — no exam is assumed.
-  const withMocks = exams.filter((e) => mocks.some((m) => topExamKey(getExamKey(m)) === e.key)).map((e) => e.key);
-  const latestAttempt = known[known.length - 1];
-  const focusKey =
-    [chosenExam, latestAttempt && topExamKey(getExamKey(byId.get(latestAttempt.mockId)))].find((k) => withMocks.includes(k)) ||
-    (withMocks.length === 1 ? withMocks[0] : null);
-
-  const examAttempts = known.filter((a) => topExamKey(getExamKey(byId.get(a.mockId))) === focusKey);
-  const lastAttempt = examAttempts[examAttempts.length - 1];
-  const lastMock = lastAttempt && byId.get(lastAttempt.mockId);
-  // Within an exam that has tiers, scores are only compared inside one tier.
-  const focusExam =
-    focusKey && (lastMock ? getExam(lastMock) : examFamily(focusKey).find((e) => mocks.some((m) => getExamKey(m) === e.key)));
-  const inFocus = focusExam ? examAttempts.filter((a) => getExamKey(byId.get(a.mockId)) === focusExam.key) : [];
-
-  // Next up: the first untaken full mock of that exam, then any untaken one
-  // of it, then the last mock again.
-  const focusMocks = focusExam ? mocks.filter((m) => getExamKey(m) === focusExam.key).sort((a, b) => a.mockNumber - b.mockNumber) : [];
-  const untaken = focusMocks.filter((m) => !taken.has(m.id));
-  const fresh = untaken.find((m) => getMockType(m) === MOCK_TYPES.FULL) || untaken[0];
-  const nextMock = fresh || lastMock || focusMocks[0];
-
-  const topics = {};
-  inFocus.forEach((a) =>
-    (a.topicBreakdown || []).forEach((t) => {
-      topics[t.topic] = topics[t.topic] || { topic: t.topic, correct: 0, total: 0 };
-      topics[t.topic].correct += t.correct;
-      topics[t.topic].total += t.total;
-    })
-  );
-
-  const rows = exams.map((exam) => {
-    const family = examFamily(exam.key);
-    const papers = family.map((e) => {
-      const list = mocks.filter((m) => getExamKey(m) === e.key);
-      return {
-        key: e.key,
-        name: family.length > 1 ? e.tierLabel : "Mock tests",
-        fullName: examFullLabel(e),
-        questions: e.sections.reduce((sum, s) => sum + s.questionCount, 0),
-        minutes: e.fullDuration,
-        marks: e.fullTotalMarks,
-        count: list.length,
-        done: list.filter((m) => taken.has(m.id)).length,
-      };
-    });
-    return { key: exam.key, label: exam.label, papers, count: papers.reduce((sum, p) => sum + p.count, 0) };
-  });
-
-  return {
-    focus: focusExam
-      ? { key: focusExam.key, examKey: focusKey, examLabel: EXAMS[focusKey].label, label: examFullLabel(focusExam), marks: focusExam.fullTotalMarks }
-      : null,
-    best: inFocus.length ? Math.max(...inFocus.map(pctOf)) : null,
-    last: lastAttempt
-      ? {
-          score: Math.round(lastAttempt.score * 100) / 100,
-          total: lastMock.totalMarks,
-          title: titleOf(lastMock),
-          date: day(lastAttempt.createdAt),
-          correct: lastAttempt.correct,
-          incorrect: lastAttempt.incorrect,
-          skipped: lastAttempt.skipped,
-        }
-      : null,
-    next: nextMock
-      ? { mock: nextMock, title: titleOf(nextMock), questions: questionsIn(nextMock), minutes: nextMock.duration, retake: !fresh && taken.has(nextMock.id) }
-      : null,
-    streak: computeStreak(attempts),
-    trend: inFocus.slice(-8).map((a) => ({ id: a.id, pct: pctOf(a), date: day(a.createdAt), title: titleOf(byId.get(a.mockId)) })),
-    weakTopics: Object.values(topics)
-      .filter((t) => t.total > 0)
-      .map((t) => ({ ...t, accuracy: t.correct / t.total }))
-      .filter((t) => t.accuracy < 0.4)
-      .sort((a, b) => a.accuracy - b.accuracy)
-      .slice(0, 4),
-    exams: rows.filter((r) => r.count > 0),
-    comingSoon: rows.filter((r) => r.count === 0).map((r) => r.label),
-    latest: [...mocks]
-      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || b.mockNumber - a.mockNumber)
-      .slice(0, 6)
-      .map((m) => ({
-        id: m.id,
-        mock: m,
-        title: titleOf(m),
-        kind: `${getExam(m).label} ${getMockType(m) === MOCK_TYPES.SECTIONAL ? "sectional" : "full mock"}`,
-        questions: questionsIn(m),
-        minutes: m.duration,
-        done: taken.has(m.id),
-      })),
-    freeLeft,
-  };
-}
-
 function StudentApp() {
   const studentSession = useStudentSession();
   const [mocksIndex, setMocksIndex] = useState([]);
@@ -7380,25 +7269,6 @@ function StudentApp() {
   const [selectedMock, setSelectedMock] = useState(null);
   const [selectedQuestions, setSelectedQuestions] = useState(null);
   const [attempts, setAttempts] = useState([]);
-  const [homeAttempts, setHomeAttempts] = useState(null); // null until loaded
-  // The exam the home page is about — picked by the student, kept per browser.
-  const [chosenExam, setChosenExam] = useState(() => {
-    try {
-      return localStorage.getItem("home-exam");
-    } catch {
-      return null;
-    }
-  });
-  function pickHomeExam(examKey) {
-    const key = topExamKey(examKey);
-    setChosenExam(key);
-    try {
-      localStorage.setItem("home-exam", key);
-    } catch {
-      // Private browsing: the choice lasts until the tab closes.
-    }
-  }
-  const [practiceReturn, setPracticeReturn] = useState("progress"); // screen to go back to after practising
   const [practiceTopics, setPracticeTopics] = useState(null);
   const [practiceGroundSection, setPracticeGroundSection] = useState(null); // one of exam.sections, chosen first
   const [practiceGroundSelection, setPracticeGroundSelection] = useState(null); // { topic, difficulty }
@@ -7452,19 +7322,6 @@ function StudentApp() {
     };
   }, [view, refreshMocks]);
 
-  // The home page's own numbers — reloaded on every visit, so a test that was
-  // just finished shows up straight away.
-  useEffect(() => {
-    if (view !== "exam") return;
-    let cancelled = false;
-    loadStudentAttempts(studentSession?.userId, getDeviceId())
-      .then((list) => !cancelled && setHomeAttempts(list))
-      .catch(() => !cancelled && setHomeAttempts((cur) => cur || []));
-    return () => {
-      cancelled = true;
-    };
-  }, [view, studentSession?.userId]);
-
   const publishedMocks = mocksIndex.filter((m) => m.status === "published");
   // Every mock created before multi-exam support has no `exam` field and is
   // treated as SSC CGL (see getExamKey) — same rule applies here so old
@@ -7488,7 +7345,6 @@ function StudentApp() {
     : [];
 
   function chooseExam(examKey) {
-    pickHomeExam(examKey);
     setExamFilter(examKey);
     setView("type");
   }
@@ -7608,18 +7464,7 @@ function StudentApp() {
     setView("progress");
   }
 
-  // Starting a mock straight from the home page: set the filters it would
-  // have had, so leaving it lands on the list it belongs to.
-  function openMockFromHome(mock) {
-    pickHomeExam(getExamKey(mock));
-    setExamFilter(getExamKey(mock));
-    setTypeFilter(getMockType(mock));
-    setSectionFilter(getMockType(mock) === MOCK_TYPES.SECTIONAL ? mock.sectionalKey : null);
-    openInstructions(mock);
-  }
-
   function startPractice(topics) {
-    setPracticeReturn(view);
     setPracticeTopics(topics);
     setView("practice");
   }
@@ -7639,11 +7484,11 @@ function StudentApp() {
   }
 
   if (view === "progress") {
-    return <ProgressView attempts={attempts} mocksIndex={mocksIndex} onBack={examFilter ? backToType : backToExam} onPractice={startPractice} />;
+    return <ProgressView attempts={attempts} mocksIndex={mocksIndex} onBack={backToType} onPractice={startPractice} />;
   }
 
   if (view === "practice" && practiceTopics) {
-    return <WeakTopicPracticeView topics={practiceTopics} onExit={() => setView(practiceReturn)} />;
+    return <WeakTopicPracticeView topics={practiceTopics} onExit={() => setView("progress")} />;
   }
 
   if (view === "practiceGroundSection" && examFilter) {
@@ -7704,33 +7549,69 @@ function StudentApp() {
   }
 
   if (view === "exam") {
-    // Wait for the attempts, so a returning student never sees the
-    // first-visit version of the page flash by.
-    if (homeAttempts === null) return <AppLoadingScreen label="Loading your tests..." />;
-    const home = buildStudentHome({
-      publishedMocks,
-      attempts: homeAttempts,
-      chosenExam,
-      attemptedMockIds: studentSession?.attemptedMockIds,
-      exams: TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled),
-      freeLeft: studentSession && !studentSession.hasUnlocked ? Math.max(0, FREE_MOCK_LIMIT - studentSession.attemptedMockIds.size) : null,
-    });
+    const availableExams = TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled);
     return (
-      <div key="exam" className="view-transition">
-        <StudentHome
-          home={home}
-          username={studentSession?.username}
-          notificationToggle={<NotificationToggle userId={studentSession?.userId} />}
-          onStartMock={openMockFromHome}
-          onPickExam={pickHomeExam}
-          onOpenExam={chooseExam}
-          onOpenProgress={openProgress}
-          onPractice={startPractice}
-          onChallenge={() => {
-            setExamFilter(home.focus.key);
-            chooseChallenge();
-          }}
-        />
+      <div key="exam" className="view-transition min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-blue-50">
+        <div className="relative overflow-hidden bg-gradient-to-br from-blue-950 via-blue-900 to-indigo-900 text-white px-6 py-16 sm:py-20">
+          <div className="absolute -right-20 -top-20 w-80 h-80 bg-blue-400/20 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -left-16 -bottom-20 w-72 h-72 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none" />
+          <div className="relative max-w-7xl mx-auto text-center">
+            <div className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur text-blue-100 text-xs font-medium px-3 py-1.5 rounded-full mb-5">
+              <Sparkles size={13} /> The 100 Percentiler
+            </div>
+            <h1 className="text-2xl sm:text-4xl font-bold mb-3">Which exam are you preparing for?</h1>
+            <p className="text-sm sm:text-base text-blue-200">
+              {publishedMocks.length} mock test{publishedMocks.length === 1 ? "" : "s"} live and ready — pick your exam to get started.
+            </p>
+          </div>
+        </div>
+
+        <main className="max-w-7xl mx-auto px-6 -mt-10 pb-16 relative">
+          {/* A real grid, not fixed-width cards — this branch only ever
+              renders once there are 2+ exams to choose from (the single-exam
+              case has its own dedicated hero above), so there's no risk of a
+              lone stranded card. auto-fit lets it use however much width the
+              screen actually has instead of capping at a couple of narrow
+              fixed-width columns. */}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-6">
+            {availableExams.map((exam) => {
+              const theme = EXAM_THEME[exam.key];
+              const Icon = theme.icon;
+              const count = publishedMocks.filter((m) => topExamKey(getExamKey(m)) === exam.key).length;
+              return (
+                <button
+                  key={exam.key}
+                  onClick={() => chooseExam(exam.key)}
+                  className={`group relative flex flex-col bg-white border border-slate-200 rounded-3xl p-7 text-left shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden ${theme.ring}`}
+                >
+                  <div className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${theme.gradient}`} />
+                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-4 ${theme.iconBg}`}>
+                    <Icon size={22} />
+                  </div>
+                  <h2 className="text-lg font-bold text-slate-800 mb-1.5">{exam.label}</h2>
+                  <p className="text-sm text-slate-500 mb-5 leading-relaxed">{exam.tagline}</p>
+                  <div className="flex flex-wrap gap-1.5 mb-5">
+                    {exam.sections.map((s) => (
+                      <span key={s.key} className="text-[10px] font-semibold px-2 py-1 rounded-full bg-slate-100 text-slate-500">
+                        {s.short}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-auto w-full flex items-center justify-between">
+                    <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${theme.badgeBg}`}>
+                      {count} test{count === 1 ? "" : "s"} available
+                    </span>
+                    <span
+                      className={`inline-flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br ${theme.gradient} text-white group-hover:scale-110 transition-transform`}
+                    >
+                      <ArrowRight size={15} />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </main>
       </div>
     );
   }
