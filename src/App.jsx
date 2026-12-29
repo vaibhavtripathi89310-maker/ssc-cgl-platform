@@ -7261,7 +7261,7 @@ function NotificationToggle({ userId }) {
 
 // Everything the student home page shows, worked out from the published mocks
 // and this student's own attempts (oldest first).
-function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, freeLeft }) {
+function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, chosenExam, freeLeft }) {
   const byId = new Map(publishedMocks.map((m) => [m.id, m]));
   const taken = new Set([...(attemptedMockIds || []), ...attempts.map((a) => a.mockId)]);
   const pctOf = (a) => Math.max(0, Math.min(100, Math.round((a.score / byId.get(a.mockId).totalMarks) * 100)));
@@ -7273,15 +7273,26 @@ function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, f
   const mocks = publishedMocks.filter((m) => visible.has(getExamKey(m)));
   const known = attempts.filter((a) => byId.get(a.mockId)?.totalMarks > 0 && visible.has(getExamKey(byId.get(a.mockId))));
 
-  // The page centres on the exam they took last; SSC CGL until then.
-  const lastAttempt = known[known.length - 1];
+  // Which exam the page is about: the one the student picked, else the one
+  // they took last, else the only one on offer. With several on offer and
+  // nothing to go by it stays null and the page asks — no exam is assumed.
+  const withMocks = exams.filter((e) => mocks.some((m) => topExamKey(getExamKey(m)) === e.key)).map((e) => e.key);
+  const latestAttempt = known[known.length - 1];
+  const focusKey =
+    [chosenExam, latestAttempt && topExamKey(getExamKey(byId.get(latestAttempt.mockId)))].find((k) => withMocks.includes(k)) ||
+    (withMocks.length === 1 ? withMocks[0] : null);
+
+  const examAttempts = known.filter((a) => topExamKey(getExamKey(byId.get(a.mockId))) === focusKey);
+  const lastAttempt = examAttempts[examAttempts.length - 1];
   const lastMock = lastAttempt && byId.get(lastAttempt.mockId);
-  const focusExam = lastMock ? getExam(lastMock) : EXAMS[DEFAULT_EXAM];
-  const inFocus = known.filter((a) => getExamKey(byId.get(a.mockId)) === focusExam.key);
+  // Within an exam that has tiers, scores are only compared inside one tier.
+  const focusExam =
+    focusKey && (lastMock ? getExam(lastMock) : examFamily(focusKey).find((e) => mocks.some((m) => getExamKey(m) === e.key)));
+  const inFocus = focusExam ? examAttempts.filter((a) => getExamKey(byId.get(a.mockId)) === focusExam.key) : [];
 
   // Next up: the first untaken full mock of that exam, then any untaken one
   // of it, then the last mock again.
-  const focusMocks = mocks.filter((m) => getExamKey(m) === focusExam.key).sort((a, b) => a.mockNumber - b.mockNumber);
+  const focusMocks = focusExam ? mocks.filter((m) => getExamKey(m) === focusExam.key).sort((a, b) => a.mockNumber - b.mockNumber) : [];
   const untaken = focusMocks.filter((m) => !taken.has(m.id));
   const fresh = untaken.find((m) => getMockType(m) === MOCK_TYPES.FULL) || untaken[0];
   const nextMock = fresh || lastMock || focusMocks[0];
@@ -7301,7 +7312,8 @@ function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, f
       const list = mocks.filter((m) => getExamKey(m) === e.key);
       return {
         key: e.key,
-        name: family.length > 1 ? e.tierLabel : e.label,
+        name: family.length > 1 ? e.tierLabel : "Mock tests",
+        fullName: examFullLabel(e),
         questions: e.sections.reduce((sum, s) => sum + s.questionCount, 0),
         minutes: e.fullDuration,
         marks: e.fullTotalMarks,
@@ -7313,7 +7325,9 @@ function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, f
   });
 
   return {
-    focus: { key: focusExam.key, label: examFullLabel(focusExam), marks: focusExam.fullTotalMarks },
+    focus: focusExam
+      ? { key: focusExam.key, examKey: focusKey, examLabel: EXAMS[focusKey].label, label: examFullLabel(focusExam), marks: focusExam.fullTotalMarks }
+      : null,
     best: inFocus.length ? Math.max(...inFocus.map(pctOf)) : null,
     last: lastAttempt
       ? {
@@ -7337,8 +7351,8 @@ function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, f
       .filter((t) => t.accuracy < 0.4)
       .sort((a, b) => a.accuracy - b.accuracy)
       .slice(0, 4),
-    exams: rows.filter((r) => r.count > 0 || r.key === DEFAULT_EXAM),
-    comingSoon: rows.filter((r) => r.count === 0 && r.key !== DEFAULT_EXAM).map((r) => r.label),
+    exams: rows.filter((r) => r.count > 0),
+    comingSoon: rows.filter((r) => r.count === 0).map((r) => r.label),
     latest: [...mocks]
       .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || b.mockNumber - a.mockNumber)
       .slice(0, 6)
@@ -7367,6 +7381,23 @@ function StudentApp() {
   const [selectedQuestions, setSelectedQuestions] = useState(null);
   const [attempts, setAttempts] = useState([]);
   const [homeAttempts, setHomeAttempts] = useState(null); // null until loaded
+  // The exam the home page is about — picked by the student, kept per browser.
+  const [chosenExam, setChosenExam] = useState(() => {
+    try {
+      return localStorage.getItem("home-exam");
+    } catch {
+      return null;
+    }
+  });
+  function pickHomeExam(examKey) {
+    const key = topExamKey(examKey);
+    setChosenExam(key);
+    try {
+      localStorage.setItem("home-exam", key);
+    } catch {
+      // Private browsing: the choice lasts until the tab closes.
+    }
+  }
   const [practiceReturn, setPracticeReturn] = useState("progress"); // screen to go back to after practising
   const [practiceTopics, setPracticeTopics] = useState(null);
   const [practiceGroundSection, setPracticeGroundSection] = useState(null); // one of exam.sections, chosen first
@@ -7457,6 +7488,7 @@ function StudentApp() {
     : [];
 
   function chooseExam(examKey) {
+    pickHomeExam(examKey);
     setExamFilter(examKey);
     setView("type");
   }
@@ -7579,6 +7611,7 @@ function StudentApp() {
   // Starting a mock straight from the home page: set the filters it would
   // have had, so leaving it lands on the list it belongs to.
   function openMockFromHome(mock) {
+    pickHomeExam(getExamKey(mock));
     setExamFilter(getExamKey(mock));
     setTypeFilter(getMockType(mock));
     setSectionFilter(getMockType(mock) === MOCK_TYPES.SECTIONAL ? mock.sectionalKey : null);
@@ -7677,6 +7710,7 @@ function StudentApp() {
     const home = buildStudentHome({
       publishedMocks,
       attempts: homeAttempts,
+      chosenExam,
       attemptedMockIds: studentSession?.attemptedMockIds,
       exams: TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled),
       freeLeft: studentSession && !studentSession.hasUnlocked ? Math.max(0, FREE_MOCK_LIMIT - studentSession.attemptedMockIds.size) : null,
@@ -7688,6 +7722,7 @@ function StudentApp() {
           username={studentSession?.username}
           notificationToggle={<NotificationToggle userId={studentSession?.userId} />}
           onStartMock={openMockFromHome}
+          onPickExam={pickHomeExam}
           onOpenExam={chooseExam}
           onOpenProgress={openProgress}
           onPractice={startPractice}
@@ -8028,7 +8063,7 @@ function PhoneNumberGate() {
 // syllabus-topic listing here anymore; that read as cluttered and forced a
 // second row of cards below the fold). Every chip below maps to a real,
 // shipped capability — nothing here is a stat or a feature we haven't built.
-function SSCSyllabusShowcase() {
+function ExamShowcase() {
   const features = [
     { icon: Clock, label: "Real Exam-Pattern Mocks", desc: "Timed tests matching the actual exam format" },
     { icon: BarChart2, label: "AI Performance Analysis", desc: "A worked, question-by-question breakdown after every mock" },
@@ -8048,7 +8083,7 @@ function SSCSyllabusShowcase() {
       </div>
 
       <div className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur text-blue-100 text-xs font-semibold uppercase tracking-wider px-3 py-1.5 rounded-full mb-5">
-        <GraduationCap size={14} /> Built exclusively for SSC CGL
+        <GraduationCap size={14} /> For GMAT, SNAP, SSC CGL, UPPCS and more
       </div>
       <h1
         className="text-4xl sm:text-5xl font-extrabold text-white leading-tight mb-4"
@@ -8561,7 +8596,7 @@ function StudentGate({ children }) {
         </p>
         <div className="relative min-h-screen lg:h-full flex items-center justify-center p-6 py-8">
           <div className="relative w-full max-w-5xl grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-8 items-center">
-            <SSCSyllabusShowcase />
+            <ExamShowcase />
             <div className="order-1 lg:order-2 relative z-10 animate-fade-slide max-w-md w-full mx-auto lg:mx-0 bg-blue-950/60 backdrop-blur-md rounded-2xl p-8 text-center shadow-2xl shadow-blue-950/70 border border-blue-400/25">
               <FloatingRobotMascot />
               <div className="inline-flex items-center gap-1.5 bg-blue-500/15 text-blue-200 border border-blue-400/30 text-xs font-medium px-3 py-1.5 rounded-full mb-5">

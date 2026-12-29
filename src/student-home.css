@@ -40,6 +40,14 @@
 .sh-hello { color: #a9b9f5; font-weight: 500; font-size: 19px; margin-bottom: 10px !important; overflow-wrap: anywhere; }
 .sh-intro h1 { font-size: clamp(2.35rem, 5.2vw, 4.1rem); line-height: 1; font-weight: 750; font-stretch: 88%; letter-spacing: -0.02em; text-wrap: balance; }
 .sh-lead { color: #c3cef8; font-size: 19px; max-width: 34em; margin-top: 18px !important; }
+.sh-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+.sh-picker button { padding: 9px 16px; border-radius: 8px; border: 1.5px solid #4a5fbd; color: #dbe3ff; font-weight: 600; transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.15s; }
+.sh-picker button:hover { border-color: #fff; }
+.sh-picker button:active { transform: scale(0.96); }
+.sh-picker button[aria-pressed="true"] { background: var(--cyan); border-color: var(--cyan); color: var(--night); }
+.sh-picker.is-asking { gap: 12px; }
+.sh-picker.is-asking button { padding: 14px 24px; font-size: 20px; border-radius: 10px; background: #fff; border-color: #fff; color: var(--night); }
+.sh-picker.is-asking button:hover { box-shadow: 0 0 0 5px rgba(34, 211, 245, 0.35); }
 .sh-next { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin-top: 30px; }
 .sh-next-meta { display: grid; line-height: 1.35; min-width: 0; }
 .sh-next-meta strong { font-weight: 650; overflow-wrap: anywhere; }
@@ -112,7 +120,8 @@
 
 .sh-exams { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
 .sh-exams > :only-child { grid-column: 1 / -1; }
-.sh-exam-main { background: var(--blue); color: #fff; border-radius: 18px; padding: clamp(20px, 2.8vw, 34px); display: flex; flex-direction: column; justify-content: space-between; gap: 24px; }
+.sh-exams.is-equal .sh-exam-list { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); column-gap: 40px; }
+.sh-exam-main { background: var(--blue); color: #fff; border-radius: 18px; padding: clamp(20px, 2.8vw, 34px); display: flex; flex-direction: column; gap: 28px; align-self: start; }
 .sh-exam-main h3 { font-size: clamp(2.6rem, 5vw, 4rem); line-height: 0.9; font-weight: 780; font-stretch: 80%; letter-spacing: -0.02em; }
 .sh-exam-main-papers { display: grid; gap: 12px; }
 .sh-exam-list { display: grid; align-content: start; border-top: 2px solid var(--ink); }

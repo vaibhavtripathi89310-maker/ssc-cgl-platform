@@ -104,14 +104,15 @@ function BubbleSheet({ best, totalMarks, examLabel, examKey }) {
     gridRef.current.querySelectorAll("[data-n]").forEach((b) => (b.style.scale = ""));
   }
 
-  const marks = (pct) => Math.round((pct / 100) * totalMarks);
+  // Before an exam is chosen there are no marks to convert to, only percent.
+  const marks = (pct) => Math.round((pct / 100) * (totalMarks || 0));
   const gap = target && best !== null ? marks(target) - marks(best) : null;
 
   return (
     <div className="sh-sheet">
       <div className="sh-sheet-head">
         <div>
-          <div className="sh-sheet-title">{best === null ? "Your score sheet" : `Best score in ${examLabel}`}</div>
+          <div className="sh-sheet-title">{!examLabel ? "Your score sheet" : best === null ? `${examLabel} score sheet` : `Best score in ${examLabel}`}</div>
           <div className="sh-sheet-sub">Each bubble is 1% of the marks</div>
         </div>
         {best !== null && <div className="sh-sheet-pct">{count}%</div>}
@@ -121,11 +122,11 @@ function BubbleSheet({ best, totalMarks, examLabel, examKey }) {
         className="sh-grid"
         role="slider"
         tabIndex={0}
-        aria-label={`Target score for ${examLabel}, in percent`}
+        aria-label={`Target score${examLabel ? ` for ${examLabel}` : ""}, in percent`}
         aria-valuemin={1}
         aria-valuemax={100}
         aria-valuenow={target || best || 1}
-        aria-valuetext={target ? `${target} percent, ${marks(target)} marks` : "No target set"}
+        aria-valuetext={target ? `${target} percent${totalMarks ? `, ${marks(target)} marks` : ""}` : "No target set"}
         onKeyDown={onKeyDown}
         onPointerMove={onPointerMove}
         onPointerLeave={onPointerLeave}
@@ -157,7 +158,7 @@ function BubbleSheet({ best, totalMarks, examLabel, examKey }) {
       </div>
       <p className="sh-sheet-note" aria-live="polite">
         {!target && (best === null ? "Your first mock fills these in. Tap a bubble to set your target." : "Tap a bubble to set your target score.")}
-        {target && best === null && `Target ${target}%, which is ${marks(target)} of ${totalMarks} marks.`}
+        {target && best === null && (totalMarks ? `Target ${target}%, which is ${marks(target)} of ${totalMarks} marks.` : `Target ${target}%.`)}
         {target && gap !== null && gap > 0 && `Target ${target}%. You need ${gap} more mark${gap === 1 ? "" : "s"} out of ${totalMarks}.`}
         {target && gap !== null && gap <= 0 && `You have reached your ${target}% target. Tap a higher bubble to raise it.`}
       </p>
@@ -165,11 +166,11 @@ function BubbleSheet({ best, totalMarks, examLabel, examKey }) {
   );
 }
 
-function Trend({ points }) {
+function Trend({ points, examLabel }) {
   const [ref, inView] = useInView();
   return (
     <section className="sh-panel sh-trend" ref={ref}>
-      <h2>Your last {points.length} tests</h2>
+      <h2>Your last {points.length} {examLabel} tests</h2>
       <div className={`sh-bars${inView ? " is-in" : ""}`}>
         {points.map((p, i) => (
           <div className="sh-bar-col" key={p.id} title={p.title}>
@@ -211,7 +212,7 @@ function ExamPaper({ paper, onOpen, featured }) {
   const left = paper.count - paper.done;
   return (
     <button ref={ref} className={`sh-paper${featured ? " is-featured" : ""}`} disabled={paper.count === 0} onClick={() => onOpen(paper.key)}>
-      <span className="sh-paper-name">{paper.name}</span>
+      <span className="sh-paper-name">{featured ? paper.name : paper.fullName}</span>
       <span className="sh-paper-facts">
         <span>{paper.questions} questions</span>
         <span>{paper.minutes} min</span>
@@ -237,9 +238,10 @@ function ExamPaper({ paper, onOpen, featured }) {
   );
 }
 
-export default function StudentHome({ home, username, notificationToggle, onStartMock, onOpenExam, onOpenProgress, onPractice, onChallenge }) {
+export default function StudentHome({ home, username, notificationToggle, onStartMock, onPickExam, onOpenExam, onOpenProgress, onPractice, onChallenge }) {
   const { next, last, best, focus, streak, trend, weakTopics, exams, comingSoon, latest, freeLeft } = home;
-  const [main, ...others] = exams;
+  const main = focus && exams.find((e) => e.key === focus.examKey);
+  const others = exams.filter((e) => e !== main);
 
   return (
     <div className="sh">
@@ -261,16 +263,33 @@ export default function StudentHome({ home, username, notificationToggle, onStar
         <div className="sh-hero-body">
           <div className="sh-intro">
             {username && <p className="sh-hello">Hi, {username}</p>}
-            <h1>{!last ? "Take a mock. See exactly where you stand." : `You scored ${last.score} out of ${last.total}. Now beat it.`}</h1>
+            <h1>
+              {!focus
+                ? "Which exam are you preparing for?"
+                : !last
+                ? `Your first ${focus.examLabel} mock will show where you stand.`
+                : `You scored ${last.score} out of ${last.total}. Now beat it.`}
+            </h1>
             <p className="sh-lead">
-              {!last
+              {!focus
+                ? "Pick one to see its mocks, your scores and what to work on. You can switch any time."
+                : !last
                 ? "Real exam timing and marking, then a full review of every question you got wrong."
                 : `That was ${last.title}, ${last.date}. ${last.correct} right, ${last.incorrect} wrong, ${last.skipped} skipped.`}
             </p>
+            {exams.length > 1 && (
+              <div className={`sh-picker${focus ? "" : " is-asking"}`} role="group" aria-label="Your exam">
+                {exams.map((e) => (
+                  <button key={e.key} aria-pressed={focus?.examKey === e.key} onClick={() => onPickExam(e.key)}>
+                    {e.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {next && (
               <div className="sh-next">
                 <button className="sh-btn sh-btn-main" onClick={() => onStartMock(next.mock)}>
-                  <Play size={18} fill="currentColor" aria-hidden="true" /> {next.retake ? "Take it again" : last ? "Start your next mock" : "Start your first mock"}
+                  <Play size={18} fill="currentColor" aria-hidden="true" /> {next.retake ? "Take it again" : last ? "Start your next mock" : "Start this mock"}
                 </button>
                 <div className="sh-next-meta">
                   <strong>{next.title}</strong>
@@ -288,23 +307,23 @@ export default function StudentHome({ home, username, notificationToggle, onStar
             )}
             <div className="sh-notify">{notificationToggle}</div>
           </div>
-          <BubbleSheet key={focus.key} best={best} totalMarks={focus.marks} examLabel={focus.label} examKey={focus.key} />
+          <BubbleSheet key={focus?.key || "none"} best={best} totalMarks={focus?.marks} examLabel={focus?.label} examKey={focus?.key || "any"} />
         </div>
       </div>
 
       <main className="sh-main">
         {(trend.length > 1 || weakTopics.length > 0) && (
           <div className={`sh-split${trend.length > 1 && weakTopics.length > 0 ? "" : " is-single"}`}>
-            {trend.length > 1 && <Trend points={trend} />}
-            {weakTopics.length > 0 && <WeakTopics topics={weakTopics} onPractice={onPractice} />}
+            {trend.length > 1 && <Trend key={focus.key} points={trend} examLabel={focus.examLabel} />}
+            {weakTopics.length > 0 && <WeakTopics key={focus.key} topics={weakTopics} onPractice={onPractice} />}
           </div>
         )}
 
         <section className="sh-section">
-          <h2>Choose your exam</h2>
-          <div className="sh-exams">
+          <h2>All exams</h2>
+          <div className={`sh-exams${main ? "" : " is-equal"}`}>
             {main && (
-              <div className="sh-exam-main">
+              <div className="sh-exam-main" key={main.key}>
                 <h3>{main.label}</h3>
                 <div className="sh-exam-main-papers">
                   {main.papers.map((p) => (
