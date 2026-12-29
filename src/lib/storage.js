@@ -16,6 +16,7 @@ import { supabase } from "./supabaseClient";
 // (see EXAMS in App.jsx for that).
 const SECTION_KEYS = [
   "gi_reasoning", "general_awareness", "quant_aptitude", "english_comprehension",
+  "mains_maths", "mains_reasoning", "mains_english", "mains_ga", "mains_computer",
   "quant", "verbal", "data_insights",
   "xat_valr", "xat_dm", "xat_qadi",
   "xgmt_qa", "xgmt_valr", "xgmt_di", "xgmt_eqga",

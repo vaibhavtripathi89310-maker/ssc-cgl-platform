@@ -209,6 +209,7 @@ const EXAMS = {
   ssc_cgl: {
     key: "ssc_cgl",
     label: "SSC CGL",
+    tierLabel: "Tier-I (Prelims)",
     tagline: "SSC CGL Tier-I — General Intelligence, General Awareness, Quant & English.",
     sections: [
       { key: "gi_reasoning", label: "General Intelligence & Reasoning", short: "REASONING", questionCount: 25 },
@@ -223,6 +224,35 @@ const EXAMS = {
     // Locked, one-way section timer: a fixed slice of the total time per
     // section, "Next Section" is a one-way door — matches the real exam.
     timerMode: "sectional",
+  },
+  // SSC CGL Tier-II (Mains) Paper-I, per the CGL 2026 scheme: 5 modules, each
+  // with its own locked timer (30/30/40/20/15 min; unused time is not carried
+  // over), +3 per correct, -1 per wrong. Merit is out of 390 — Computer
+  // Knowledge (60 marks) is qualifying only and stays out of the score.
+  // `parent` keeps it inside SSC CGL: it never appears as a separate exam in
+  // the exam pickers, only as a tier within SSC CGL (see examFamily).
+  // The typing test (DEST) and the post-specific Papers II/III are not here.
+  ssc_cgl_mains: {
+    key: "ssc_cgl_mains",
+    parent: "ssc_cgl",
+    label: "SSC CGL Mains",
+    tierLabel: "Tier-II (Mains)",
+    tagline: "SSC CGL Tier-II Paper-I — Maths, Reasoning, English, General Awareness & Computer Knowledge.",
+    sections: [
+      { key: "mains_maths", label: "Mathematical Abilities", short: "MATHS", questionCount: 30, minutes: 30, marksPerQuestion: 3, negativeMarkingPerQuestion: 1 },
+      { key: "mains_reasoning", label: "Reasoning & General Intelligence", short: "REASONING", questionCount: 30, minutes: 30, marksPerQuestion: 3, negativeMarkingPerQuestion: 1 },
+      { key: "mains_english", label: "English Language & Comprehension", short: "ENGLISH", questionCount: 45, minutes: 40, marksPerQuestion: 3, negativeMarkingPerQuestion: 1 },
+      { key: "mains_ga", label: "General Awareness", short: "GA", questionCount: 25, minutes: 20, marksPerQuestion: 3, negativeMarkingPerQuestion: 1 },
+      // 30% is the UR minimum; OBC/EWS need 25% and all others 20%.
+      { key: "mains_computer", label: "Computer Knowledge", short: "COMPUTER", questionCount: 20, minutes: 15, marksPerQuestion: 3, negativeMarkingPerQuestion: 1, qualifyingOnly: true, qualifyingThresholdPct: 30 },
+    ],
+    hasNegativeMarking: true,
+    perSectionMarking: true,
+    defaultNegativeMarking: 1,
+    fullDuration: 135,
+    fullTotalMarks: 390,
+    timerMode: "sectional",
+    allowPassage: true,
   },
   gmat: {
     key: "gmat",
@@ -376,6 +406,13 @@ const EXAMS = {
 };
 const EXAM_LIST = Object.values(EXAMS);
 const DEFAULT_EXAM = "ssc_cgl";
+// An exam can sit inside another one (SSC CGL Mains inside SSC CGL). Pickers
+// list only TOP_EXAMS; examFamily gives an exam plus whatever sits inside it.
+const TOP_EXAMS = EXAM_LIST.filter((e) => !e.parent);
+const topExamKey = (examKey) => EXAMS[examKey]?.parent || examKey;
+const examFamily = (examKey) => EXAM_LIST.filter((e) => e.key === topExamKey(examKey) || e.parent === topExamKey(examKey));
+// Name for headings where the tier must be clear, e.g. "SSC CGL Tier-I (Prelims)".
+const examFullLabel = (exam) => (exam.tierLabel ? `${EXAMS[topExamKey(exam.key)].label} ${exam.tierLabel}` : exam.label);
 // Presentation only (icon/color per exam on the student home screen) — kept
 // separate from EXAMS itself, which stays pure exam-format data. Tailwind
 // needs literal class strings (not computed ones) to keep them in the
@@ -384,6 +421,13 @@ const EXAM_THEME = {
   ssc_cgl: {
     icon: Landmark,
     gradient: "from-blue-600 to-blue-800",
+    ring: "hover:border-blue-300",
+    badgeBg: "bg-blue-50 text-blue-700",
+    iconBg: "bg-blue-100 text-blue-700",
+  },
+  ssc_cgl_mains: {
+    icon: Landmark,
+    gradient: "from-blue-800 to-indigo-900",
     ring: "hover:border-blue-300",
     badgeBg: "bg-blue-50 text-blue-700",
     iconBg: "bg-blue-100 text-blue-700",
@@ -490,6 +534,22 @@ function shuffled(list) {
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
+}
+// Duration and total marks a mock should start with. For exams with a fixed
+// time per section, a Sectional Mock gets that section's own share instead of
+// the whole paper's; returns null where there is no such rule.
+function presetFor(mock) {
+  const exam = getExam(mock);
+  if (!exam.sections.every((s) => s.minutes)) return null;
+  if (getMockType(mock) !== MOCK_TYPES.SECTIONAL) return { duration: exam.fullDuration, totalMarks: exam.fullTotalMarks };
+  const section = exam.sections.find((s) => s.key === mock.sectionalKey);
+  if (!section) return null;
+  const count = requiredCountFor(mock, section.key);
+  const perQuestion = section.marksPerQuestion ?? exam.fullTotalMarks / exam.sections.reduce((sum, s) => sum + s.questionCount, 0);
+  return {
+    duration: Math.max(1, Math.round((section.minutes * count) / section.questionCount)),
+    totalMarks: Math.round(count * perQuestion * 100) / 100,
+  };
 }
 // How many questions a given section must have in THIS mock — the section's
 // standard count for every section of a Full Mock (unchanged), or the
@@ -692,6 +752,11 @@ function normalizeSectionLabel(input, candidateSections = ALL_SECTIONS) {
     if (sec.key === "xat_valr" && (s === "valr" || s.includes("verbal") || s.includes("logical"))) return true;
     if (sec.key === "xat_dm" && (s === "dm" || s.includes("decision"))) return true;
     if (sec.key === "xat_qadi" && (s === "qadi" || s === "qa&di" || s === "di" || s.includes("quant") || s.includes("data interpretation"))) return true;
+    if (sec.key === "mains_maths" && (s.includes("math") || s.includes("quant"))) return true;
+    if (sec.key === "mains_reasoning" && (s.includes("reasoning") || s.includes("intelligence"))) return true;
+    if (sec.key === "mains_english" && s.includes("english")) return true;
+    if (sec.key === "mains_ga" && (s === "ga" || s.includes("awareness"))) return true;
+    if (sec.key === "mains_computer" && s.includes("computer")) return true;
     if (sec.key === "xgmt_qa" && (s === "qa" || s.includes("quant"))) return true;
     if (sec.key === "xgmt_valr" && (s === "valr" || s === "va&lr" || s === "va & lr" || s.includes("verbal") || s.includes("logical"))) return true;
     if (sec.key === "xgmt_di" && (s === "di" || s.includes("data interpretation"))) return true;
@@ -1471,46 +1536,57 @@ function GmatSnapToggle() {
 // "Create New Mock" popup (which passes no onOpenExam).
 function ExamCreateGrid({ mocksIndex, onCreate, onOpenExam }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-      {EXAM_LIST.map((exam) => {
-        const theme = EXAM_THEME[exam.key];
-        const mocks = mocksIndex.filter((m) => getExamKey(m) === exam.key);
-        const published = mocks.filter((m) => m.status === "published").length;
-        const questionCount = exam.sections.reduce((sum, s) => sum + s.questionCount, 0);
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+      {TOP_EXAMS.map((top) => {
+        const theme = EXAM_THEME[top.key];
+        const family = examFamily(top.key);
         return (
-          <div key={exam.key} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col">
+          <div key={top.key} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col">
             <div className="flex items-center gap-3 mb-4">
               <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${theme.iconBg}`}>
                 <theme.icon size={20} />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-800">{exam.label}</div>
-                <div className="text-xs text-slate-500">
-                  {questionCount} questions · {exam.fullDuration} min · {exam.fullTotalMarks} marks
-                </div>
+                <div className="text-sm font-semibold text-slate-800">{top.label}</div>
+                {family.length === 1 && <div className="text-xs text-slate-500">{examPatternLine(top)}</div>}
               </div>
             </div>
-            <button
-              onClick={() => onCreate(exam.key)}
-              className="mt-auto w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium py-2.5 rounded-lg transition-colors"
-            >
-              <Plus size={15} /> Create {exam.label} mock
-            </button>
-            {onOpenExam && (
-              <button
-                onClick={() => onOpenExam(exam.key)}
-                className="mt-2 w-full text-xs text-slate-600 hover:text-blue-700 py-1.5"
-              >
-                {mocks.length === 0
-                  ? "No mocks yet"
-                  : `View ${mocks.length} mock${mocks.length === 1 ? "" : "s"} (${published} published) →`}
-              </button>
-            )}
+            <div className="mt-auto space-y-4">
+              {family.map((exam) => {
+                const mocks = mocksIndex.filter((m) => getExamKey(m) === exam.key);
+                const published = mocks.filter((m) => m.status === "published").length;
+                return (
+                  <div key={exam.key}>
+                    {family.length > 1 && <div className="text-xs text-slate-500 mb-1.5">{examPatternLine(exam)}</div>}
+                    <button
+                      onClick={() => onCreate(exam.key)}
+                      className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium py-2.5 rounded-lg transition-colors"
+                    >
+                      <Plus size={15} /> Create {family.length > 1 ? exam.tierLabel : exam.label} mock
+                    </button>
+                    {onOpenExam && (
+                      <button
+                        onClick={() => onOpenExam(exam.key)}
+                        className="mt-1 w-full text-xs text-slate-600 hover:text-blue-700 py-1.5"
+                      >
+                        {mocks.length === 0
+                          ? "No mocks yet"
+                          : `View ${mocks.length} mock${mocks.length === 1 ? "" : "s"} (${published} published) →`}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         );
       })}
     </div>
   );
+}
+function examPatternLine(exam) {
+  const questionCount = exam.sections.reduce((sum, s) => sum + s.questionCount, 0);
+  return `${questionCount} questions · ${exam.fullDuration} min · ${exam.fullTotalMarks} marks`;
 }
 
 function CreateMockModal({ mocksIndex, onCreate, onClose }) {
@@ -1638,12 +1714,14 @@ function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChan
     .filter((g) => g.mocks.length > 0 || !isFiltering);
   const examTabs = [
     { key: "all", label: "All exams", count: mocksIndex.length },
-    ...EXAM_LIST.map((exam) => ({
+    ...TOP_EXAMS.map((exam) => ({
       key: exam.key,
       label: exam.label,
-      count: mocksIndex.filter((m) => getExamKey(m) === exam.key).length,
+      count: mocksIndex.filter((m) => topExamKey(getExamKey(m)) === exam.key).length,
     })),
   ];
+  const activeTab = topExamKey(examFilter);
+  const tiers = examFilter === "all" ? [] : examFamily(examFilter);
 
   return (
     <div>
@@ -1652,16 +1730,32 @@ function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChan
           <button
             key={t.key}
             onClick={() => onExamFilterChange(t.key)}
-            aria-pressed={examFilter === t.key}
+            aria-pressed={activeTab === t.key}
             className={`text-sm px-3 py-2 rounded-lg border font-medium flex items-center gap-2 transition-colors ${
-              examFilter === t.key ? "bg-blue-900 text-white border-blue-900" : "bg-white text-slate-600 border-slate-200 hover:border-blue-300"
+              activeTab === t.key ? "bg-blue-900 text-white border-blue-900" : "bg-white text-slate-600 border-slate-200 hover:border-blue-300"
             }`}
           >
             {t.label}
-            <span className={`text-xs px-1.5 rounded ${examFilter === t.key ? "bg-white/20" : "bg-slate-100 text-slate-500"}`}>{t.count}</span>
+            <span className={`text-xs px-1.5 rounded ${activeTab === t.key ? "bg-white/20" : "bg-slate-100 text-slate-500"}`}>{t.count}</span>
           </button>
         ))}
       </div>
+      {tiers.length > 1 && (
+        <div className="flex flex-wrap gap-2 mb-4">
+          {tiers.map((exam) => (
+            <button
+              key={exam.key}
+              onClick={() => onExamFilterChange(exam.key)}
+              aria-pressed={examFilter === exam.key}
+              className={`text-sm px-3 py-1.5 rounded-lg border font-medium ${
+                examFilter === exam.key ? "bg-blue-100 text-blue-900 border-blue-300" : "bg-white text-slate-600 border-slate-200 hover:border-blue-300"
+              }`}
+            >
+              {exam.tierLabel} · {mocksIndex.filter((m) => getExamKey(m) === exam.key).length}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 mb-4">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
@@ -1706,7 +1800,7 @@ function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChan
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${theme.iconBg}`}>
               <theme.icon size={16} />
             </div>
-            <h2 className="text-base font-semibold text-slate-800">{exam.label}</h2>
+            <h2 className="text-base font-semibold text-slate-800">{examFullLabel(exam)}</h2>
             <span className="text-xs text-slate-500">
               {mocks.length} mock{mocks.length === 1 ? "" : "s"}
             </span>
@@ -1724,13 +1818,13 @@ function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChan
                 onClick={() => onCreateNew(exam.key)}
                 className="flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white"
               >
-                <Plus size={13} /> Create {exam.label} mock
+                <Plus size={13} /> Create {exam.tierLabel || exam.label} mock
               </button>
             </div>
           </div>
           {mocks.length === 0 && (
             <div className="bg-white border border-dashed border-slate-200 rounded-lg px-4 py-6 text-center text-sm text-slate-500">
-              No {exam.label} mocks yet.
+              No {examFullLabel(exam)} mocks yet.
             </div>
           )}
         {!isCollapsed && <div className="space-y-3">
@@ -1810,7 +1904,23 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
   }, [mock.id]);
 
   function update(field, value) {
-    setForm((f) => ({ ...f, [field]: value }));
+    setForm((f) => {
+      const next = { ...f, [field]: value };
+      if (field === "sectionalKey") {
+        // The old section's count may not suit the new one (e.g. 30 questions
+        // carried into a 15-question section).
+        const section = getExam(next).sections.find((x) => x.key === value);
+        if (section) {
+          next.sectionalQuestionCount = section.minutes
+            ? section.questionCount
+            : Math.min(next.sectionalQuestionCount || section.questionCount, section.questionCount);
+        }
+      }
+      // Changing what the mock covers also changes its time and marks, on
+      // exams that fix a time per section. Both stay editable afterwards.
+      const preset = ["mockType", "sectionalKey", "sectionalQuestionCount"].includes(field) ? presetFor(next) : null;
+      return preset ? { ...next, ...preset } : next;
+    });
     setSaved(false);
     onDirtyChange(true);
   }
@@ -1905,7 +2015,7 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
                   onClick={() => updateExam(exam.key)}
                   className={`text-xs px-3 py-1.5 rounded-md border ${formExamKey === exam.key ? "bg-blue-900 text-white border-blue-900" : "bg-white text-slate-500 border-slate-200"}`}
                 >
-                  {exam.label}
+                  {examFullLabel(exam)}
                 </button>
               ))}
             </div>
@@ -1982,7 +2092,7 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
             <label className="block text-xs font-medium text-slate-500 mb-1">Negative marking</label>
             {examConfig.perSectionMarking ? (
               <div className="w-full text-sm border border-slate-100 bg-slate-50 text-slate-400 rounded-md px-3 py-2">
-                {examConfig.sections.length === 1
+                {examConfig.sections.every((s) => s.negativeMarkingPerQuestion === examConfig.sections[0].negativeMarkingPerQuestion)
                   ? `Fixed at −${examConfig.sections[0].negativeMarkingPerQuestion.toFixed(2)} per wrong answer — ${examConfig.label}'s real marking scheme`
                   : `Fixed per paper — ${examConfig.label}'s real marking scheme (each paper has its own rate)`}
               </div>
@@ -5083,6 +5193,9 @@ function StudentMockCard({ mock, onStart }) {
 
 function StudentInstructionsView({ mock, questionCount, onStart, onBack, viaChallenge }) {
   const sections = sectionsForMock(mock);
+  // Exams with fixed per-section marking (UPPCS, SSC CGL Mains) are scored from
+  // the section's own rate, so show that one, not the mock-wide field.
+  const wrongPenalty = sections[0]?.negativeMarkingPerQuestion ?? mock.negativeMarking;
   const theme = EXAM_THEME[getExamKey(mock)];
 
   return (
@@ -5131,7 +5244,7 @@ function StudentInstructionsView({ mock, questionCount, onStart, onBack, viaChal
                 <div key={s.key} className="flex justify-between text-sm bg-slate-50 rounded-lg px-3 py-2.5 hover:bg-slate-100 transition-colors">
                   <span className="text-slate-600">{s.label}</span>
                   <span className="text-slate-400">
-                    {requiredCountFor(mock, s.key)} questions{s.minutes ? ` · ${Math.round(sectionSecondsFor(mock, s.key) / 60)} min` : ""}
+                    {requiredCountFor(mock, s.key)} questions{s.minutes ? ` · ${Math.round(sectionSecondsFor(mock, s.key) / 60)} min` : ""}{s.qualifyingOnly && sections.length > 1 ? " · qualifying only" : ""}
                   </span>
                 </div>
               ))}
@@ -5154,7 +5267,7 @@ function StudentInstructionsView({ mock, questionCount, onStart, onBack, viaChal
                     {getExam(mock).waitForSectionEnd && sections.length > 1 && <li>If you finish a section early, you must wait for its time to end before the next one starts.</li>}
                   </>
                 )}
-                <li>{mock.negativeMarking > 0 ? `Negative marking: ${mock.negativeMarking} mark(s) deducted per wrong answer.` : "No negative marking — attempt every question."}</li>
+                <li>{wrongPenalty > 0 ? `Negative marking: ${Math.round(wrongPenalty * 100) / 100} mark(s) deducted per wrong answer.` : "No negative marking — attempt every question."}</li>
                 <li>You can finish the test at any time using "Finish Test".</li>
               </ul>
             )}
@@ -7274,7 +7387,7 @@ function StudentApp() {
   }
 
   if (view === "exam") {
-    const availableExams = EXAM_LIST.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled);
+    const availableExams = TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled);
 
     // The common case (GMAT/SNAP off, see GmatSnapToggle): only SSC CGL is
     // available, so asking "which exam are you preparing for?" makes no
@@ -7284,7 +7397,7 @@ function StudentApp() {
       const exam = availableExams[0];
       const theme = EXAM_THEME[exam.key];
       const Icon = theme.icon;
-      const count = publishedMocks.filter((m) => getExamKey(m) === exam.key).length;
+      const count = publishedMocks.filter((m) => topExamKey(getExamKey(m)) === exam.key).length;
       return (
         <div key="exam" className="view-transition relative min-h-screen lg:h-screen overflow-hidden bg-blue-950">
           <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${examPickerBg})` }} />
@@ -7382,7 +7495,7 @@ function StudentApp() {
             {availableExams.map((exam) => {
               const theme = EXAM_THEME[exam.key];
               const Icon = theme.icon;
-              const count = publishedMocks.filter((m) => getExamKey(m) === exam.key).length;
+              const count = publishedMocks.filter((m) => topExamKey(getExamKey(m)) === exam.key).length;
               return (
                 <button
                   key={exam.key}
@@ -7456,6 +7569,22 @@ function StudentApp() {
         </div>
 
         <main className="max-w-5xl mx-auto px-6 -mt-6 pb-16 relative">
+          {examFamily(exam.key).length > 1 && (
+            <div className="mt-10 inline-flex flex-wrap gap-1 bg-white border border-slate-200 rounded-2xl p-1 shadow-sm">
+              {examFamily(exam.key).map((tier) => (
+                <button
+                  key={tier.key}
+                  onClick={() => chooseExam(tier.key)}
+                  aria-pressed={tier.key === exam.key}
+                  className={`text-sm font-semibold px-4 py-2.5 rounded-xl transition-colors ${
+                    tier.key === exam.key ? "bg-blue-800 text-white" : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {tier.tierLabel}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-sm text-slate-500 mb-5 mt-8">What would you like to practice?</p>
           <div className={`grid grid-cols-1 sm:grid-cols-2 gap-5 mb-5 ${practiceGroundEnabled ? "lg:grid-cols-3" : ""}`}>
             <TypeSelectCard type={MOCK_TYPES.FULL} count={fullCount} onSelect={chooseType} exam={exam} />
