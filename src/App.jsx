@@ -837,8 +837,9 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
     if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer >= optionCount)
       return fail(`Invalid answer index "${q.answer}" — must be a whole number from 0 to ${optionCount - 1}.`);
     if (q.passage !== undefined && q.passage !== null && typeof q.passage !== "string") return fail("'passage' must be text.");
+    if (q.explanationImage && !isValidImageSrc(q.explanationImage)) return fail("'explanationImage' must be a full https:// link to an image.");
     if (q.image && !isValidImageSrc(q.image)) return fail("'image' must be a full https:// link to an image.");
-    if (!q.explanation || typeof q.explanation !== "string" || !q.explanation.trim()) return fail("Missing explanation.");
+    if (!q.explanationImage && (typeof q.explanation !== "string" || !q.explanation.trim())) return fail("Missing explanation.");
     if (q.section) {
       const normalized = normalizeSectionLabel(q.section, examSections);
       if (normalized && normalized !== sectionKey) {
@@ -851,10 +852,11 @@ function validateImportJSON(rawText, sectionKey, idsInThisSection, idsInOtherSec
       id: q.id,
       ...(q.passage && q.passage.trim() ? { passage: q.passage.trim() } : {}),
       ...(q.image ? { image: q.image.trim() } : {}),
+      ...(q.explanationImage ? { explanationImage: q.explanationImage.trim() } : {}),
       text: q.text.trim(),
       options: q.options.map((o) => o.trim()),
       answer: q.answer,
-      explanation: q.explanation.trim(),
+      explanation: typeof q.explanation === "string" ? q.explanation.trim() : "",
       difficulty: DIFFICULTIES.includes(q.difficulty) ? q.difficulty : "Moderate",
       // Optional — powers the post-test "topic-wise performance" breakdown.
       // Falls back to the section label when absent, so this is never
@@ -941,7 +943,7 @@ function PassageBox({ passage }) {
 }
 // A question's graph / chart / figure. Tapping it opens a larger view on top of
 // the page, so a student never has to leave the test to read a dense graph.
-function QuestionImage({ src }) {
+function QuestionImage({ src, label = "Figure for this question" }) {
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => {
     if (!zoomed) return;
@@ -952,21 +954,21 @@ function QuestionImage({ src }) {
   if (!src) return null;
   return (
     <>
-      <button type="button" onClick={() => setZoomed(true)} aria-label="Enlarge the question image" className="block mb-4 max-w-full cursor-zoom-in">
-        <img src={src} alt="Figure for this question" className="max-w-full max-h-96 object-contain rounded-lg border border-slate-200 bg-white" />
+      <button type="button" onClick={() => setZoomed(true)} aria-label={`Enlarge: ${label}`} className="block mb-4 max-w-full cursor-zoom-in">
+        <img src={src} alt={label} className="max-w-full max-h-96 object-contain rounded-lg border border-slate-200 bg-white" />
       </button>
       {zoomed && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Question image"
+          aria-label={label}
           onClick={() => setZoomed(false)}
           className="print:hidden fixed inset-0 z-50 bg-slate-900/80 overflow-auto p-4 flex cursor-zoom-out"
         >
           <button type="button" aria-label="Close" className="fixed top-3 right-3 bg-white text-slate-700 rounded-full p-2 shadow">
             <X size={18} />
           </button>
-          <img src={src} alt="Figure for this question, enlarged" className="m-auto w-full max-w-5xl object-contain bg-white rounded-lg" />
+          <img src={src} alt={`${label}, enlarged`} className="m-auto w-full max-w-5xl object-contain bg-white rounded-lg" />
         </div>
       )}
     </>
@@ -2222,25 +2224,67 @@ function MockEditorView({ mock, questions, onSaveMeta, onOpenSection, onTogglePu
 // ============================================================================
 // SECTION MANAGER — JSON import + question table + inline editor
 // ============================================================================
+// "Add image" box in the question form: pick a file, or drop one on it.
+function ImagePicker({ src, what, hint, busy, disabled, onPick, onRemove }) {
+  const [dragging, setDragging] = useState(false);
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        if (!disabled) onPick(e.dataTransfer.files?.[0]);
+      }}
+      className={`rounded-md border border-dashed p-3 ${dragging ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white"}`}
+    >
+      {src && <img src={src} alt={`Current ${what}`} className="max-h-56 max-w-full object-contain rounded border border-slate-200 mb-2" />}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border border-blue-200 bg-blue-50 text-blue-800 cursor-pointer focus-within:ring-2 focus-within:ring-blue-300">
+          <ImagePlus size={14} /> {busy ? "Adding image..." : `${src ? "Change" : "Add"} ${what}`}
+          <input
+            type="file"
+            accept="image/*"
+            disabled={disabled}
+            className="sr-only"
+            onChange={(e) => {
+              onPick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {src && (
+          <button type="button" onClick={onRemove} className="text-xs px-3 py-1.5 rounded-md border border-red-200 text-red-600 bg-white">
+            Remove {what}
+          </button>
+        )}
+        <span className="text-xs text-slate-500">{hint}</span>
+      </div>
+    </div>
+  );
+}
+
 function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage = false }) {
   const [q, setQ] = useState(
     initial || { id: generateId("q"), text: "", options: Array(optionCount).fill(""), answer: 0, explanation: "", difficulty: "Moderate", topic: "" }
   );
-  const [imageBusy, setImageBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(null); // null | "image" | "explanationImage"
   const [formError, setFormError] = useState("");
-  const [dragging, setDragging] = useState(false);
 
-  async function attachImage(file) {
-    if (!file) return;
+  async function attachImage(file, field) {
+    if (!file || imageBusy) return;
     setFormError("");
-    setImageBusy(true);
+    setImageBusy(field);
     try {
-      const image = await prepareQuestionImage(file);
-      setQ((cur) => ({ ...cur, image }));
+      const src = await prepareQuestionImage(file);
+      setQ((cur) => ({ ...cur, [field]: src }));
     } catch (err) {
       setFormError(err.message || "Could not add this image.");
     } finally {
-      setImageBusy(false);
+      setImageBusy(null);
     }
   }
 
@@ -2251,7 +2295,8 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
         const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
         if (!file) return; // ordinary text paste
         e.preventDefault();
-        attachImage(file);
+        // Pasting while in the explanation box attaches to the explanation.
+        attachImage(file, e.target.closest?.("[data-explanation]") ? "explanationImage" : "image");
       }}
     >
       {allowPassage && (
@@ -2270,42 +2315,15 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
         rows={2}
         className="w-full text-sm border border-slate-200 rounded-md px-3 py-2"
       />
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          attachImage(e.dataTransfer.files?.[0]);
-        }}
-        className={`rounded-md border border-dashed p-3 ${dragging ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white"}`}
-      >
-        {q.image && <img src={q.image} alt="Image on this question" className="max-h-56 max-w-full object-contain rounded border border-slate-200 mb-2" />}
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border border-blue-200 bg-blue-50 text-blue-800 cursor-pointer focus-within:ring-2 focus-within:ring-blue-300">
-            <ImagePlus size={14} /> {imageBusy ? "Adding image..." : q.image ? "Change image" : "Add image"}
-            <input
-              type="file"
-              accept="image/*"
-              disabled={imageBusy}
-              className="sr-only"
-              onChange={(e) => {
-                attachImage(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          {q.image && (
-            <button type="button" onClick={() => setQ({ ...q, image: null })} className="text-xs px-3 py-1.5 rounded-md border border-red-200 text-red-600 bg-white">
-              Remove image
-            </button>
-          )}
-          <span className="text-xs text-slate-500">Graph, chart or figure. You can also drop it here, or copy it and press Ctrl+V.</span>
-        </div>
-      </div>
+      <ImagePicker
+        src={q.image}
+        what="image"
+        hint="Graph, chart or figure. You can also drop it here, or copy it and press Ctrl+V."
+        busy={imageBusy === "image"}
+        disabled={!!imageBusy}
+        onPick={(file) => attachImage(file, "image")}
+        onRemove={() => setQ({ ...q, image: null })}
+      />
       {q.options.map((opt, i) => (
         <div key={i} className="flex items-center gap-2">
           <input
@@ -2327,13 +2345,24 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
           />
         </div>
       ))}
-      <textarea
-        value={q.explanation}
-        onChange={(e) => setQ({ ...q, explanation: e.target.value })}
-        placeholder="Explanation"
-        rows={2}
-        className="w-full text-sm border border-slate-200 rounded-md px-3 py-2"
-      />
+      <div data-explanation className="space-y-2.5">
+        <textarea
+          value={q.explanation}
+          onChange={(e) => setQ({ ...q, explanation: e.target.value })}
+          placeholder="Explanation (text, an image below, or both)"
+          rows={2}
+          className="w-full text-sm border border-slate-200 rounded-md px-3 py-2"
+        />
+        <ImagePicker
+          src={q.explanationImage}
+          what="explanation image"
+          hint="Solution photo or diagram, shown with the answer. To paste one, click in the explanation box and press Ctrl+V."
+          busy={imageBusy === "explanationImage"}
+          disabled={!!imageBusy}
+          onPick={(file) => attachImage(file, "explanationImage")}
+          onRemove={() => setQ({ ...q, explanationImage: null })}
+        />
+      </div>
       <div className="flex items-center gap-2">
         <select
           value={q.difficulty}
@@ -2357,14 +2386,14 @@ function QuestionForm({ initial, onSave, onCancel, optionCount = 4, allowPassage
           Cancel
         </button>
         <button
-          disabled={imageBusy}
+          disabled={!!imageBusy}
           onClick={() => {
-            if (!q.text.trim() || q.options.some((o) => !o.trim()) || !q.explanation.trim()) {
-              setFormError("Fill in the question text, every option and the explanation before saving.");
+            if (!q.text.trim() || q.options.some((o) => !o.trim()) || (!q.explanation.trim() && !q.explanationImage)) {
+              setFormError("Fill in the question text, every option and the explanation (text or image) before saving.");
               return;
             }
-            const { passage, image, ...rest } = q;
-            onSave({ ...rest, ...(image ? { image } : {}), ...(passage && passage.trim() ? { passage: passage.trim() } : {}), topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
+            const { passage, image, explanationImage, ...rest } = q;
+            onSave({ ...rest, ...(image ? { image } : {}), ...(explanationImage ? { explanationImage } : {}), ...(passage && passage.trim() ? { passage: passage.trim() } : {}), topic: q.topic && q.topic.trim() ? q.topic.trim() : null });
           }}
           className="text-xs px-3 py-1.5 rounded-md bg-blue-900 text-white disabled:opacity-50"
         >
@@ -2434,12 +2463,16 @@ function SectionManager({ mockId, mock, sectionKey, questions, onQuestionsChange
       // this section replaces it in place (same position); anything with a
       // genuinely new id is appended after.
       const byId = new Map(result.questions.map((q) => [q.id, q]));
-      // Text fixes re-uploaded as JSON rarely mention the image, so a question
-      // keeps the one it has unless the upload brings its own.
+      // Text fixes re-uploaded as JSON rarely mention images, so a question
+      // keeps the ones it has unless the upload brings its own.
       const updated = list.map((q) => {
         const incoming = byId.get(q.id);
         if (!incoming) return q;
-        return q.image && !incoming.image ? { ...incoming, image: q.image } : incoming;
+        return {
+          ...incoming,
+          ...(q.image && !incoming.image ? { image: q.image } : {}),
+          ...(q.explanationImage && !incoming.explanationImage ? { explanationImage: q.explanationImage } : {}),
+        };
       });
       const added = result.questions.filter((q) => !list.some((existing) => existing.id === q.id));
       persist([...updated, ...added]);
@@ -2836,7 +2869,10 @@ function PreviewView({ mock, questions }) {
             ))}
           </div>
           {reveal && (
-            <p className="text-xs text-slate-400 mt-3 italic"><MathText text={q.explanation} /></p>
+            <div className="mt-3">
+              <p className="text-xs text-slate-400 mb-2 italic"><MathText text={q.explanation} /></p>
+              <QuestionImage key={`${q.id}-ex`} src={q.explanationImage} label="Explanation image" />
+            </div>
           )}
           <div className="flex justify-between mt-5">
             <button
@@ -5887,7 +5923,7 @@ function buildAnalysisPayload({ mock, sections, questions, answers, timeSpent, t
           timeSpentSeconds: t,
           parTimeSeconds: Math.round(par),
           pace,
-          explanation: qq.explanation || "",
+          explanation: `${qq.explanation || ""}${qq.explanationImage ? "\n(Part of this explanation is an image that is not included here — do not guess its contents.)" : ""}`.trim(),
         });
       } else if (pace === "slow") {
         slowCorrectQuestions.push({
@@ -6183,6 +6219,11 @@ function AnswerReviewCard({ qq, sectionLabel, qNumber, sel, timeInfo, forceExpan
           </div>
           {qq.explanation && (
             <p className="text-xs text-slate-500 mt-3 italic"><MathText text={qq.explanation} /></p>
+          )}
+          {qq.explanationImage && (
+            <div className="mt-3">
+              <QuestionImage src={qq.explanationImage} label="Explanation image" />
+            </div>
           )}
         </div>
       )}
@@ -6678,6 +6719,11 @@ function WeakTopicPracticeView({ topics, onExit }) {
             <p className="text-xs text-slate-500 mt-4 italic">
               <MathText text={q.explanation} />
             </p>
+          )}
+          {selected !== null && q.explanationImage && (
+            <div className="mt-3">
+              <QuestionImage key={`${q.id}-ex`} src={q.explanationImage} label="Explanation image" />
+            </div>
           )}
         </div>
         {selected !== null && (

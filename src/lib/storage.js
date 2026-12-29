@@ -32,22 +32,25 @@ const PASSAGE_SEP = "\n\n[[QUESTION]]\n\n";
 //   [[IMAGE]]<src>[[/IMAGE]]<passage + question as above>
 const IMAGE_OPEN = "[[IMAGE]]";
 const IMAGE_CLOSE = "[[/IMAGE]]";
-const packText = (q) =>
-  (q.image ? IMAGE_OPEN + q.image + IMAGE_CLOSE : "") + (q.passage ? q.passage + PASSAGE_SEP + q.text : q.text);
+const packImage = (image, text) => (image ? IMAGE_OPEN + image + IMAGE_CLOSE : "") + (text || "");
+function splitImage(raw) {
+  if (typeof raw !== "string" || !raw.startsWith(IMAGE_OPEN)) return { text: raw };
+  const end = raw.indexOf(IMAGE_CLOSE);
+  if (end < 0) return { text: raw };
+  return { image: raw.slice(IMAGE_OPEN.length, end), text: raw.slice(end + IMAGE_CLOSE.length) };
+}
+const packText = (q) => packImage(q.image, q.passage ? q.passage + PASSAGE_SEP + q.text : q.text);
 function unpackText(raw) {
-  if (typeof raw !== "string") return { text: raw };
-  let text = raw;
-  const out = {};
-  if (text.startsWith(IMAGE_OPEN)) {
-    const end = text.indexOf(IMAGE_CLOSE);
-    if (end > 0) {
-      out.image = text.slice(IMAGE_OPEN.length, end);
-      text = text.slice(end + IMAGE_CLOSE.length);
-    }
-  }
-  const i = text.indexOf(PASSAGE_SEP);
-  if (i < 0) return { ...out, text };
-  return { ...out, passage: text.slice(0, i), text: text.slice(i + PASSAGE_SEP.length) };
+  const out = splitImage(raw);
+  const i = typeof out.text === "string" ? out.text.indexOf(PASSAGE_SEP) : -1;
+  if (i < 0) return out;
+  return { ...out, passage: out.text.slice(0, i), text: out.text.slice(i + PASSAGE_SEP.length) };
+}
+// The explanation column carries its own optional image the same way.
+const packExplanation = (q) => packImage(q.explanationImage, q.explanation);
+function unpackExplanation(raw) {
+  const { image, text } = splitImage(raw);
+  return { ...(image ? { explanationImage: image } : {}), explanation: text };
 }
 const emptySectionMap = () => Object.fromEntries(SECTION_KEYS.map((k) => [k, []]));
 
@@ -134,7 +137,7 @@ export async function loadMockQuestions(mockId) {
       ...unpackText(r.text),
       options: r.options,
       answer: r.answer,
-      explanation: r.explanation,
+      ...unpackExplanation(r.explanation),
       difficulty: r.difficulty,
       topic: r.topic ?? null,
     });
@@ -163,7 +166,7 @@ export async function saveMockQuestions(mockId, data) {
         text: packText(q),
         options: q.options,
         answer: q.answer,
-        explanation: q.explanation,
+        explanation: packExplanation(q),
         difficulty: q.difficulty,
         topic: q.topic ?? null,
       });
@@ -324,7 +327,7 @@ export async function loadQuestionsByTopics(topics, limit = 20) {
     ...unpackText(r.text),
     options: r.options,
     answer: r.answer,
-    explanation: r.explanation,
+    ...unpackExplanation(r.explanation),
     difficulty: r.difficulty,
     topic: r.topic ?? null,
   }));
