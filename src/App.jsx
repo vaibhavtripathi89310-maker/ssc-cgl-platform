@@ -1630,7 +1630,10 @@ function MockListView({ mocksIndex, questionCounts, examFilter, onExamFilterChan
   const groups = EXAM_LIST.filter((exam) => examFilter === "all" || examFilter === exam.key)
     .map((exam) => ({
       exam,
-      mocks: filtered.filter((m) => getExamKey(m) === exam.key).sort((a, b) => a.mockNumber - b.mockNumber),
+      // Newest first; mock number settles ties and mocks with no created date.
+      mocks: filtered
+        .filter((m) => getExamKey(m) === exam.key)
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || b.mockNumber - a.mockNumber),
     }))
     .filter((g) => g.mocks.length > 0 || !isFiltering);
   const examTabs = [
