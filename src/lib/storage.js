@@ -290,6 +290,19 @@ export async function loadAttemptsInRange({ from, to } = {}) {
   }));
 }
 
+// Everything a signed-in student has attempted, on any device, plus attempts
+// made on this device before accounts existed (those have no user_id).
+export async function loadStudentAttempts(userId, deviceId) {
+  if (!userId) return loadDeviceAttempts(deviceId);
+  const { data, error } = await supabase
+    .from("attempts")
+    .select("*")
+    .or(`user_id.eq.${userId},and(user_id.is.null,device_id.eq.${deviceId})`)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data || []).map(mapAttemptRow);
+}
+
 export async function loadDeviceAttempts(deviceId) {
   const { data, error } = await supabase
     .from("attempts")
@@ -297,22 +310,23 @@ export async function loadDeviceAttempts(deviceId) {
     .eq("device_id", deviceId)
     .order("created_at", { ascending: true });
   if (error) throw error;
-  return (data || []).map((r) => ({
-    id: r.id,
-    mockId: r.mock_id,
-    score: r.score,
-    correct: r.correct,
-    incorrect: r.incorrect,
-    skipped: r.skipped,
-    totalTime: r.total_time,
-    topicBreakdown: r.topic_breakdown || [],
-    // Per-question answers/timing — needed for My Progress's silly-mistake
-    // heuristic (wrong answer + unusually fast time on that question).
-    answers: r.answers || {},
-    timeSpent: r.time_spent || {},
-    createdAt: r.created_at,
-  }));
+  return (data || []).map(mapAttemptRow);
 }
+const mapAttemptRow = (r) => ({
+  id: r.id,
+  mockId: r.mock_id,
+  score: r.score,
+  correct: r.correct,
+  incorrect: r.incorrect,
+  skipped: r.skipped,
+  totalTime: r.total_time,
+  topicBreakdown: r.topic_breakdown || [],
+  // Per-question answers/timing — needed for My Progress's silly-mistake
+  // heuristic (wrong answer + unusually fast time on that question).
+  answers: r.answers || {},
+  timeSpent: r.time_spent || {},
+  createdAt: r.created_at,
+});
 
 // Pulls real questions tagged with any of the given topics, for the
 // "practice your weak topics" mode — RLS already restricts this to

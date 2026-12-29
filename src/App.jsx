@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef, useContext, createContext } from "react";
-import heroCharacter from "./assets/hero-character.png";
-import logoImg from "./assets/logo.png";
-import signInBg from "./assets/sign-in-bg.png";
-import examPickerBg from "./assets/exam-picker-bg.png";
+import StudentHome from "./StudentHome";
+import heroCharacter from "./assets/hero-character.webp";
+import logoImg from "./assets/logo.webp";
+import signInBg from "./assets/sign-in-bg.webp";
 import robotMascot from "./assets/robot-mascot.webp";
 import {
   LayoutDashboard, ListChecks, Plus, Search, Pencil, Eye, Copy, Trash2,
@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import {
   loadMocksIndex, saveMocksIndex, loadMockQuestions, saveMockQuestions, deleteMockQuestions,
-  saveAttempt, loadMockScores, loadDeviceAttempts, loadQuestionsByTopics,
+  saveAttempt, loadMockScores, loadDeviceAttempts, loadStudentAttempts, loadQuestionsByTopics,
   loadCutoffs, addCutoff, deleteCutoff,
   createChallenge, loadChallenge, claimOpponentSlot, setChallengeReaction, loadAttemptById,
   loadAttemptsInRange,
@@ -6500,7 +6500,7 @@ function ProgressView({ attempts, mocksIndex, onBack, onPractice }) {
           <h1 className="text-base font-semibold text-slate-800 flex items-center gap-2">
             <TrendingUp size={16} className="text-blue-700" /> My Progress
           </h1>
-          <p className="text-xs text-slate-400">{attempts.length} test{attempts.length === 1 ? "" : "s"} attempted on this device</p>
+          <p className="text-xs text-slate-400">{attempts.length} test{attempts.length === 1 ? "" : "s"} attempted</p>
         </div>
         {streak > 0 && (
           <div className="streak-badge-in flex items-center gap-1.5 bg-orange-50 text-orange-700 border border-orange-200 px-3 py-1.5 rounded-full text-xs font-semibold">
@@ -6512,7 +6512,7 @@ function ProgressView({ attempts, mocksIndex, onBack, onPractice }) {
       <main className="p-6 max-w-6xl mx-auto">
         {attempts.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-200 rounded-xl p-12 text-center text-sm text-slate-400">
-            You haven't attempted any tests on this device yet — take a mock to start tracking your progress.
+            You haven't attempted any tests yet — take a mock to start tracking your progress.
           </div>
         ) : (
           <>
@@ -6562,7 +6562,7 @@ function ProgressView({ attempts, mocksIndex, onBack, onPractice }) {
             {weakTopics.length > 0 && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 mb-4">
                 <h2 className="text-sm font-semibold text-slate-700 mb-1">Your weak topics</h2>
-                <p className="text-xs text-slate-400 mb-3">Aggregated across every test you've attempted on this device.</p>
+                <p className="text-xs text-slate-400 mb-3">Aggregated across every test you've attempted.</p>
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {weakTopics.map((t) => (
                     <span key={t} className="text-xs bg-red-50 text-red-700 border border-red-200 px-2.5 py-1 rounded-full">
@@ -7259,6 +7259,102 @@ function NotificationToggle({ userId }) {
   );
 }
 
+// Everything the student home page shows, worked out from the published mocks
+// and this student's own attempts (oldest first).
+function buildStudentHome({ publishedMocks, attempts, attemptedMockIds, exams, freeLeft }) {
+  const byId = new Map(publishedMocks.map((m) => [m.id, m]));
+  const taken = new Set([...(attemptedMockIds || []), ...attempts.map((a) => a.mockId)]);
+  const pctOf = (a) => Math.max(0, Math.min(100, Math.round((a.score / byId.get(a.mockId).totalMarks) * 100)));
+  const day = (iso) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const titleOf = (m) => m.title || `Mock ${m.mockNumber}`;
+  const questionsIn = (m) => sectionsForMock(m).reduce((sum, s) => sum + requiredCountFor(m, s.key), 0);
+
+  const visible = new Set(exams.flatMap((e) => examFamily(e.key).map((x) => x.key)));
+  const mocks = publishedMocks.filter((m) => visible.has(getExamKey(m)));
+  const known = attempts.filter((a) => byId.get(a.mockId)?.totalMarks > 0 && visible.has(getExamKey(byId.get(a.mockId))));
+
+  // The page centres on the exam they took last; SSC CGL until then.
+  const lastAttempt = known[known.length - 1];
+  const lastMock = lastAttempt && byId.get(lastAttempt.mockId);
+  const focusExam = lastMock ? getExam(lastMock) : EXAMS[DEFAULT_EXAM];
+  const inFocus = known.filter((a) => getExamKey(byId.get(a.mockId)) === focusExam.key);
+
+  // Next up: the first untaken full mock of that exam, then any untaken one
+  // of it, then the last mock again.
+  const focusMocks = mocks.filter((m) => getExamKey(m) === focusExam.key).sort((a, b) => a.mockNumber - b.mockNumber);
+  const untaken = focusMocks.filter((m) => !taken.has(m.id));
+  const fresh = untaken.find((m) => getMockType(m) === MOCK_TYPES.FULL) || untaken[0];
+  const nextMock = fresh || lastMock || focusMocks[0];
+
+  const topics = {};
+  inFocus.forEach((a) =>
+    (a.topicBreakdown || []).forEach((t) => {
+      topics[t.topic] = topics[t.topic] || { topic: t.topic, correct: 0, total: 0 };
+      topics[t.topic].correct += t.correct;
+      topics[t.topic].total += t.total;
+    })
+  );
+
+  const rows = exams.map((exam) => {
+    const family = examFamily(exam.key);
+    const papers = family.map((e) => {
+      const list = mocks.filter((m) => getExamKey(m) === e.key);
+      return {
+        key: e.key,
+        name: family.length > 1 ? e.tierLabel : e.label,
+        questions: e.sections.reduce((sum, s) => sum + s.questionCount, 0),
+        minutes: e.fullDuration,
+        marks: e.fullTotalMarks,
+        count: list.length,
+        done: list.filter((m) => taken.has(m.id)).length,
+      };
+    });
+    return { key: exam.key, label: exam.label, papers, count: papers.reduce((sum, p) => sum + p.count, 0) };
+  });
+
+  return {
+    focus: { key: focusExam.key, label: examFullLabel(focusExam), marks: focusExam.fullTotalMarks },
+    best: inFocus.length ? Math.max(...inFocus.map(pctOf)) : null,
+    last: lastAttempt
+      ? {
+          score: Math.round(lastAttempt.score * 100) / 100,
+          total: lastMock.totalMarks,
+          title: titleOf(lastMock),
+          date: day(lastAttempt.createdAt),
+          correct: lastAttempt.correct,
+          incorrect: lastAttempt.incorrect,
+          skipped: lastAttempt.skipped,
+        }
+      : null,
+    next: nextMock
+      ? { mock: nextMock, title: titleOf(nextMock), questions: questionsIn(nextMock), minutes: nextMock.duration, retake: !fresh && taken.has(nextMock.id) }
+      : null,
+    streak: computeStreak(attempts),
+    trend: inFocus.slice(-8).map((a) => ({ id: a.id, pct: pctOf(a), date: day(a.createdAt), title: titleOf(byId.get(a.mockId)) })),
+    weakTopics: Object.values(topics)
+      .filter((t) => t.total > 0)
+      .map((t) => ({ ...t, accuracy: t.correct / t.total }))
+      .filter((t) => t.accuracy < 0.4)
+      .sort((a, b) => a.accuracy - b.accuracy)
+      .slice(0, 4),
+    exams: rows.filter((r) => r.count > 0 || r.key === DEFAULT_EXAM),
+    comingSoon: rows.filter((r) => r.count === 0 && r.key !== DEFAULT_EXAM).map((r) => r.label),
+    latest: [...mocks]
+      .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || b.mockNumber - a.mockNumber)
+      .slice(0, 6)
+      .map((m) => ({
+        id: m.id,
+        mock: m,
+        title: titleOf(m),
+        kind: `${getExam(m).label} ${getMockType(m) === MOCK_TYPES.SECTIONAL ? "sectional" : "full mock"}`,
+        questions: questionsIn(m),
+        minutes: m.duration,
+        done: taken.has(m.id),
+      })),
+    freeLeft,
+  };
+}
+
 function StudentApp() {
   const studentSession = useStudentSession();
   const [mocksIndex, setMocksIndex] = useState([]);
@@ -7270,30 +7366,13 @@ function StudentApp() {
   const [selectedMock, setSelectedMock] = useState(null);
   const [selectedQuestions, setSelectedQuestions] = useState(null);
   const [attempts, setAttempts] = useState([]);
+  const [homeAttempts, setHomeAttempts] = useState(null); // null until loaded
+  const [practiceReturn, setPracticeReturn] = useState("progress"); // screen to go back to after practising
   const [practiceTopics, setPracticeTopics] = useState(null);
   const [practiceGroundSection, setPracticeGroundSection] = useState(null); // one of exam.sections, chosen first
   const [practiceGroundSelection, setPracticeGroundSelection] = useState(null); // { topic, difficulty }
   const [pendingGatedMock, setPendingGatedMock] = useState(null); // a mock blocked by the free-tier limit, resumed once phone is given
 
-  // Cursor-tilt on the single-exam hero's CTA card — written straight to the
-  // DOM node's style on every mousemove (never through React state), the
-  // same "skip the render cycle" trick GeometricSignInBackground uses, so
-  // the tilt tracks the cursor at 60fps with no re-renders.
-  const examCtaCardRef = useRef(null);
-  const handleExamCtaTilt = useCallback((e) => {
-    const el = examCtaCardRef.current;
-    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
-    const rotateY = (px - 0.5) * 8;
-    const rotateX = (0.5 - py) * 8;
-    el.style.transform = `perspective(900px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(-3px)`;
-  }, []);
-  const resetExamCtaTilt = useCallback(() => {
-    const el = examCtaCardRef.current;
-    if (el) el.style.transform = "";
-  }, []);
   // Global admin-controlled switch (see PracticeBankView) — hidden by
   // default (and while still loading) so it never flashes on and then
   // disappears; only ever shown once we've confirmed it's actually on.
@@ -7326,13 +7405,34 @@ function StudentApp() {
     refreshMocks();
   }, [refreshMocks]);
 
-  // While sitting on a browsing screen, re-check every few seconds so an
+  // While sitting on a browsing screen, re-check now and then so an
   // admin publishing/unpublishing elsewhere reflects promptly.
   useEffect(() => {
     if (view !== "exam" && view !== "type" && view !== "list") return;
-    const id = setInterval(refreshMocks, 4000);
-    return () => clearInterval(id);
+    // Once a minute, only while the tab is visible, plus on coming back to it:
+    // every check downloads the whole mock list, and that counts against
+    // Supabase's monthly data limit.
+    const check = () => document.visibilityState === "visible" && refreshMocks().catch(() => {});
+    const id = setInterval(check, 60000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [view, refreshMocks]);
+
+  // The home page's own numbers — reloaded on every visit, so a test that was
+  // just finished shows up straight away.
+  useEffect(() => {
+    if (view !== "exam") return;
+    let cancelled = false;
+    loadStudentAttempts(studentSession?.userId, getDeviceId())
+      .then((list) => !cancelled && setHomeAttempts(list))
+      .catch(() => !cancelled && setHomeAttempts((cur) => cur || []));
+    return () => {
+      cancelled = true;
+    };
+  }, [view, studentSession?.userId]);
 
   const publishedMocks = mocksIndex.filter((m) => m.status === "published");
   // Every mock created before multi-exam support has no `exam` field and is
@@ -7472,11 +7572,21 @@ function StudentApp() {
   }
 
   async function openProgress() {
-    setAttempts(await loadDeviceAttempts(getDeviceId()));
+    setAttempts(await loadStudentAttempts(studentSession?.userId, getDeviceId()));
     setView("progress");
   }
 
+  // Starting a mock straight from the home page: set the filters it would
+  // have had, so leaving it lands on the list it belongs to.
+  function openMockFromHome(mock) {
+    setExamFilter(getExamKey(mock));
+    setTypeFilter(getMockType(mock));
+    setSectionFilter(getMockType(mock) === MOCK_TYPES.SECTIONAL ? mock.sectionalKey : null);
+    openInstructions(mock);
+  }
+
   function startPractice(topics) {
+    setPracticeReturn(view);
     setPracticeTopics(topics);
     setView("practice");
   }
@@ -7496,11 +7606,11 @@ function StudentApp() {
   }
 
   if (view === "progress") {
-    return <ProgressView attempts={attempts} mocksIndex={mocksIndex} onBack={backToType} onPractice={startPractice} />;
+    return <ProgressView attempts={attempts} mocksIndex={mocksIndex} onBack={examFilter ? backToType : backToExam} onPractice={startPractice} />;
   }
 
   if (view === "practice" && practiceTopics) {
-    return <WeakTopicPracticeView topics={practiceTopics} onExit={() => setView("progress")} />;
+    return <WeakTopicPracticeView topics={practiceTopics} onExit={() => setView(practiceReturn)} />;
   }
 
   if (view === "practiceGroundSection" && examFilter) {
@@ -7561,149 +7671,31 @@ function StudentApp() {
   }
 
   if (view === "exam") {
-    const availableExams = TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled);
-
-    // The common case (GMAT/SNAP off, see GmatSnapToggle): only SSC CGL is
-    // available, so asking "which exam are you preparing for?" makes no
-    // sense — there's nothing to choose. This is a dedicated SSC-CGL-only
-    // hero instead of the generic multi-exam picker below.
-    if (availableExams.length === 1 && availableExams[0].key === DEFAULT_EXAM) {
-      const exam = availableExams[0];
-      const theme = EXAM_THEME[exam.key];
-      const Icon = theme.icon;
-      const count = publishedMocks.filter((m) => topExamKey(getExamKey(m)) === exam.key).length;
-      return (
-        <div key="exam" className="view-transition relative min-h-screen lg:h-screen overflow-hidden bg-blue-950">
-          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${examPickerBg})` }} />
-          <div className="absolute inset-0 bg-gradient-to-b from-blue-950/70 via-blue-950/55 to-blue-950/90" />
-          <GeometricSignInBackground />
-          <div className="relative min-h-screen lg:h-full flex items-center justify-center px-6 py-8">
-          <div className="w-full max-w-2xl mx-auto text-center">
-            <div className="hero-stagger inline-flex items-center gap-1.5 bg-white/10 backdrop-blur text-blue-100 text-xs font-medium px-3 py-1.5 rounded-full mb-4" style={{ animationDelay: "0s" }}>
-              <Sparkles size={13} /> The 100 Percentiler
-            </div>
-            <h1 className="hero-stagger text-3xl sm:text-4xl font-bold text-white mb-2 leading-tight" style={{ animationDelay: "0.08s" }}>
-              Your <span className="bg-gradient-to-r from-sky-300 via-blue-300 to-indigo-300 bg-clip-text text-transparent">SSC CGL</span> Journey Starts Here
-            </h1>
-            <p className="hero-stagger text-sm sm:text-base text-blue-200/80 mb-2" style={{ animationDelay: "0.16s" }}>
-              {publishedMocks.length} mock test{publishedMocks.length === 1 ? "" : "s"} live and ready — jump in and get started.
-            </p>
-            <GrowthChartAnimation />
-            <div className="hero-stagger" style={{ animationDelay: "0.34s" }}>
-              <NotificationToggle userId={studentSession?.userId} />
-            </div>
-
-            <button
-              ref={examCtaCardRef}
-              onClick={() => chooseExam(exam.key)}
-              onMouseMove={handleExamCtaTilt}
-              onMouseLeave={resetExamCtaTilt}
-              className="hero-stagger cta-tilt group relative w-full bg-blue-950/50 backdrop-blur-md border-2 border-blue-400/40 rounded-2xl p-5 text-left shadow-[0_0_40px_rgba(59,130,246,0.25)] hover:shadow-[0_0_60px_rgba(59,130,246,0.4)]"
-              style={{ animationDelay: "0.42s" }}
-            >
-              <div className="w-11 h-11 rounded-2xl bg-blue-500/10 border border-blue-400/40 flex items-center justify-center mb-3">
-                <Icon size={22} className="text-blue-300" />
-              </div>
-              <h2 className="text-xl font-bold text-white mb-1.5">{exam.label}</h2>
-              <p className="text-sm text-blue-200/70 mb-3">{exam.tagline}</p>
-              <div className="flex flex-wrap gap-1.5 mb-3">
-                {exam.sections.map((s) => (
-                  <span key={s.key} className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-400/30 text-blue-200">
-                    {s.short}
-                  </span>
-                ))}
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-200">
-                  <FileText size={13} /> {count} test{count === 1 ? "" : "s"} available
-                </span>
-                <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 text-white group-hover:scale-110 transition-transform">
-                  <ArrowRight size={16} />
-                </span>
-              </div>
-            </button>
-
-            <div className="hero-stagger flex items-center justify-center gap-2.5 mt-5 text-[11px] font-semibold uppercase tracking-wider" style={{ animationDelay: "0.52s" }}>
-              <span className="flex items-center gap-1.5 text-blue-200">
-                <span className="w-2 h-2 rounded-full bg-blue-300" /> Explore Tests
-              </span>
-              <span className="w-8 h-px bg-blue-400/30" />
-              <span className="flex items-center gap-1.5 text-blue-300/60">
-                <span className="w-2 h-2 rounded-full border border-blue-400/40" /> Take a Mock
-              </span>
-              <span className="w-8 h-px bg-blue-400/30" />
-              <span className="flex items-center gap-1.5 text-blue-300/60">
-                <span className="w-2 h-2 rounded-full border border-blue-400/40" /> See Your Results
-              </span>
-            </div>
-          </div>
-          </div>
-        </div>
-      );
-    }
-
+    // Wait for the attempts, so a returning student never sees the
+    // first-visit version of the page flash by.
+    if (homeAttempts === null) return <AppLoadingScreen label="Loading your tests..." />;
+    const home = buildStudentHome({
+      publishedMocks,
+      attempts: homeAttempts,
+      attemptedMockIds: studentSession?.attemptedMockIds,
+      exams: TOP_EXAMS.filter((exam) => exam.key === DEFAULT_EXAM || gmatSnapEnabled),
+      freeLeft: studentSession && !studentSession.hasUnlocked ? Math.max(0, FREE_MOCK_LIMIT - studentSession.attemptedMockIds.size) : null,
+    });
     return (
-      <div key="exam" className="view-transition min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-blue-50">
-        <div className="relative overflow-hidden bg-gradient-to-br from-blue-950 via-blue-900 to-indigo-900 text-white px-6 py-16 sm:py-20">
-          <div className="absolute -right-20 -top-20 w-80 h-80 bg-blue-400/20 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -left-16 -bottom-20 w-72 h-72 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative max-w-7xl mx-auto text-center">
-            <div className="inline-flex items-center gap-1.5 bg-white/10 backdrop-blur text-blue-100 text-xs font-medium px-3 py-1.5 rounded-full mb-5">
-              <Sparkles size={13} /> The 100 Percentiler
-            </div>
-            <h1 className="text-2xl sm:text-4xl font-bold mb-3">Which exam are you preparing for?</h1>
-            <p className="text-sm sm:text-base text-blue-200">
-              {publishedMocks.length} mock test{publishedMocks.length === 1 ? "" : "s"} live and ready — pick your exam to get started.
-            </p>
-          </div>
-        </div>
-
-        <main className="max-w-7xl mx-auto px-6 -mt-10 pb-16 relative">
-          {/* A real grid, not fixed-width cards — this branch only ever
-              renders once there are 2+ exams to choose from (the single-exam
-              case has its own dedicated hero above), so there's no risk of a
-              lone stranded card. auto-fit lets it use however much width the
-              screen actually has instead of capping at a couple of narrow
-              fixed-width columns. */}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-6">
-            {availableExams.map((exam) => {
-              const theme = EXAM_THEME[exam.key];
-              const Icon = theme.icon;
-              const count = publishedMocks.filter((m) => topExamKey(getExamKey(m)) === exam.key).length;
-              return (
-                <button
-                  key={exam.key}
-                  onClick={() => chooseExam(exam.key)}
-                  className={`group relative bg-white border border-slate-200 rounded-3xl p-7 text-left shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden ${theme.ring}`}
-                >
-                  <div className={`absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r ${theme.gradient}`} />
-                  <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-4 ${theme.iconBg}`}>
-                    <Icon size={22} />
-                  </div>
-                  <h2 className="text-lg font-bold text-slate-800 mb-1.5">{exam.label}</h2>
-                  <p className="text-sm text-slate-500 mb-5 leading-relaxed">{exam.tagline}</p>
-                  <div className="flex flex-wrap gap-1.5 mb-5">
-                    {exam.sections.map((s) => (
-                      <span key={s.key} className="text-[10px] font-semibold px-2 py-1 rounded-full bg-slate-100 text-slate-500">
-                        {s.short}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${theme.badgeBg}`}>
-                      {count} test{count === 1 ? "" : "s"} available
-                    </span>
-                    <span
-                      className={`inline-flex items-center justify-center w-8 h-8 rounded-full bg-gradient-to-br ${theme.gradient} text-white group-hover:scale-110 transition-transform`}
-                    >
-                      <ArrowRight size={15} />
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </main>
+      <div key="exam" className="view-transition">
+        <StudentHome
+          home={home}
+          username={studentSession?.username}
+          notificationToggle={<NotificationToggle userId={studentSession?.userId} />}
+          onStartMock={openMockFromHome}
+          onOpenExam={chooseExam}
+          onOpenProgress={openProgress}
+          onPractice={startPractice}
+          onChallenge={() => {
+            setExamFilter(home.focus.key);
+            chooseChallenge();
+          }}
+        />
       </div>
     );
   }
@@ -8083,103 +8075,6 @@ function SSCSyllabusShowcase() {
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-// Small "before/after" line-chart used on the exam-picker hero (the screen
-// right after sign-in) — flat, then a marker pin for the moment the student
-// joined 100 Percentiler, then a visibly steeper line afterwards. The line
-// draws itself in (stroke-dash reveal), the marker pin/label pop in exactly
-// when the draw reaches that point, and the final point gets a soft pulsing
-// glow. No axis labels or numbers — it's a "your prep, before and after"
-// motif, not a stat or claim. Kept flat/short (viewBox height 80) so this
-// hero still fits one screen with no scrolling.
-// Tiny colored flecks that burst outward from the marker point the instant
-// it pops in — pure CSS via a per-particle --dx/--dy/--rot custom property
-// consumed by growthConfettiBurst in index.css.
-const GROWTH_CHART_CONFETTI = [
-  { dx: -14, dy: -6, rot: 15, color: "#fbbf24" },
-  { dx: -8, dy: -14, rot: -20, color: "#38bdf8" },
-  { dx: 2, dy: -16, rot: 40, color: "#e0f2fe" },
-  { dx: 10, dy: -13, rot: -35, color: "#a5b4fc" },
-  { dx: 14, dy: -4, rot: 25, color: "#fbbf24" },
-  { dx: 10, dy: 8, rot: -10, color: "#38bdf8" },
-  { dx: -2, dy: 12, rot: 50, color: "#e0f2fe" },
-  { dx: -12, dy: 7, rot: -45, color: "#a5b4fc" },
-];
-
-function GrowthChartAnimation() {
-  return (
-    <div className="relative w-full max-w-md mx-auto mb-3 rounded-xl border border-blue-400/20 bg-blue-950/40 backdrop-blur p-2 pb-1 overflow-hidden hero-stagger" style={{ animationDelay: "0.24s" }}>
-      <div className="growth-chart-grid absolute inset-2 rounded-lg" aria-hidden="true" />
-      <svg viewBox="0 0 400 80" className="relative w-full h-auto block" aria-hidden="true">
-        <defs>
-          <linearGradient id="growthLineGrad" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#38bdf8" />
-            <stop offset="100%" stopColor="#a5b4fc" />
-          </linearGradient>
-          <linearGradient id="growthAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M24,72 L50,70 L75,71 L100,68 L125,69 L150,66 L175,58 L200,50 L225,53 L250,40 L275,32 L300,22 L325,26 L350,12 L376,2 L376,77 L24,77 Z"
-          fill="url(#growthAreaGrad)"
-          className="growth-chart-area"
-        />
-        <path
-          d="M24,72 L50,70 L75,71 L100,68 L125,69 L150,66 L175,58 L200,50 L225,53 L250,40 L275,32 L300,22 L325,26 L350,12 L376,2"
-          fill="none"
-          stroke="url(#growthLineGrad)"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="growth-chart-line"
-        />
-        {/* A small glowing "comet" (plus 3 dimmer, smaller trailing copies)
-            travels along the exact same path as the line draw, arriving
-            right as the stroke-dash reveal finishes — motion via CSS
-            offset-path, kept in sync with growth-chart-line's own timing.
-            offset-path here must stay identical to the line's `d` above if
-            that shape ever changes. */}
-        <circle r="1.1" fill="#7dd3fc" fillOpacity="0.15" className="growth-chart-comet growth-chart-comet-t3" />
-        <circle r="1.7" fill="#7dd3fc" fillOpacity="0.32" className="growth-chart-comet growth-chart-comet-t2" />
-        <circle r="2.4" fill="#7dd3fc" fillOpacity="0.55" className="growth-chart-comet growth-chart-comet-t1" />
-        <circle r="3.2" fill="#ffffff" className="growth-chart-comet growth-chart-comet-head" />
-        {/* The "You joined" marker — a vertical guideline + label pinned at
-            the flat-to-steep kink, timed to pop in exactly as the line
-            reaches x=150 (roughly 35% along the path). Before this point the
-            line is a noisy, roughly-flat wobble; right after, it climbs
-            steeply (also noisy, real-looking, not a smooth curve) — that
-            contrast is the whole point. A little confetti burst fires the
-            instant the marker lands. */}
-        <line x1="150" y1="21" x2="150" y2="77" className="growth-chart-guideline" />
-        <g>
-          {GROWTH_CHART_CONFETTI.map((c, i) => (
-            <rect
-              key={i}
-              x="148.8"
-              y="65.3"
-              width="2.4"
-              height="1.4"
-              rx="0.4"
-              fill={c.color}
-              className="growth-chart-confetti-piece"
-              style={{ "--dx": c.dx, "--dy": c.dy, "--rot": `${c.rot}deg`, animationDelay: `${1.0 + i * 0.02}s` }}
-            />
-          ))}
-        </g>
-        <circle cx="150" cy="66" r="5" fill="#fbbf24" className="growth-chart-marker-dot" />
-        <g className="growth-chart-pill">
-          <rect x="68" y="2" width="164" height="16" rx="8" fill="#0c1b3d" stroke="#fbbf24" strokeOpacity="0.4" />
-          <text x="150" y="10.5" textAnchor="middle" dominantBaseline="middle" fontSize="8.5" fontWeight="600" fill="#fde68a">
-            You joined 100 Percentiler
-          </text>
-        </g>
-        <circle cx="376" cy="4" r="6" fill="#e0f2fe" className="growth-chart-dot-final" />
-      </svg>
     </div>
   );
 }
